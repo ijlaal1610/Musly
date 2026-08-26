@@ -13,6 +13,7 @@ env:
 
 permissions:
   contents: write
+  workflows: write
 
 jobs:
   # Validate secrets exist
@@ -345,6 +346,7 @@ jobs:
     needs: [build-android, build-ios, build-windows, build-linux, build-macos]
     permissions:
       contents: write
+      workflows: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
