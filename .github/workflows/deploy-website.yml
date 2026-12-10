@@ -1,10 +1,6 @@
 name: Deploy React Website to GitHub Pages
 
 on:
-  push:
-    branches: [ master ]
-    paths:
-      - 'react-website/**'
   workflow_dispatch:
 
 permissions:
