@@ -103,8 +103,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -112,9 +111,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -364,7 +361,7 @@ abstract class AppLocalizations {
   /// **'Albums'**
   String get albums;
 
-  /// Artists section label
+  /// Wrapped artists metric label
   ///
   /// In en, this message translates to:
   /// **'Artists'**
@@ -577,7 +574,7 @@ abstract class AppLocalizations {
   /// Developer credit
   ///
   /// In en, this message translates to:
-  /// **'Made by Ijlaal Akhtar'**
+  /// **'Made by dddevid'**
   String get madeBy;
 
   /// GitHub repository link label
@@ -1221,6 +1218,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Update results as you type instead of showing a dropdown'**
   String get liveSearchSubtitle;
+
+  /// No description provided for @homeSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Home'**
+  String get homeSection;
+
+  /// No description provided for @showFavoritePlaylistsOnHome.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite playlists on Home'**
+  String get showFavoritePlaylistsOnHome;
+
+  /// No description provided for @showFavoritePlaylistsOnHomeSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Show each favorite playlist as its own row at the top of the Home screen'**
+  String get showFavoritePlaylistsOnHomeSubtitle;
 
   /// No description provided for @categoryMadeForYou.
   ///
@@ -2308,6 +2323,72 @@ abstract class AppLocalizations {
   /// **'Create playlist'**
   String get createPlaylist;
 
+  /// Label for importing a playlist from Spotify or YouTube Music
+  ///
+  /// In en, this message translates to:
+  /// **'Import Playlist'**
+  String get importPlaylist;
+
+  /// Subtitle for the import playlist option
+  ///
+  /// In en, this message translates to:
+  /// **'Import from Spotify or YouTube Music (no login)'**
+  String get importPlaylistSubtitle;
+
+  /// Label for checking app updates
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get checkForUpdates;
+
+  /// Message shown while checking for updates
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for updates...'**
+  String get checkingForUpdates;
+
+  /// Message shown when app is on the latest version
+  ///
+  /// In en, this message translates to:
+  /// **'Musly is up to date'**
+  String get appUpToDate;
+
+  /// Title of the update available dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Update Available'**
+  String get updateAvailable;
+
+  /// Button to start update
+  ///
+  /// In en, this message translates to:
+  /// **'Update now'**
+  String get updateNow;
+
+  /// Progress message while downloading update
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading update...'**
+  String get downloadingUpdate;
+
+  /// Button to open release on GitHub
+  ///
+  /// In en, this message translates to:
+  /// **'Open on GitHub'**
+  String get openOnGitHub;
+
+  /// Button to skip the current update version
+  ///
+  /// In en, this message translates to:
+  /// **'Skip this version'**
+  String get skipThisVersion;
+
+  /// Message shown when update download finishes
+  ///
+  /// In en, this message translates to:
+  /// **'Download complete. Starting installation...'**
+  String get updateDownloaded;
+
   /// Liked Songs item label in the desktop sidebar
   ///
   /// In en, this message translates to:
@@ -2379,12 +2460,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Offline Mode – Playing downloaded music only'**
   String get offlineModeBanner;
-
-  /// Title of the update available dialog
-  ///
-  /// In en, this message translates to:
-  /// **'Update Available'**
-  String get updateAvailable;
 
   /// Subtitle in the update dialog
   ///
@@ -3121,13 +3196,13 @@ abstract class AppLocalizations {
   /// Developer credit text in the about tab
   ///
   /// In en, this message translates to:
-  /// **'Made by Ijlaal Akhtar'**
+  /// **'Made by dddevid'**
   String get aboutMadeBy;
 
   /// Developer GitHub handle shown as subtitle
   ///
   /// In en, this message translates to:
-  /// **'github.com/ijlaal1610'**
+  /// **'github.com/dddevid'**
   String get aboutGitHub;
 
   /// Link tile title for the GitHub repo
@@ -3646,13 +3721,13 @@ abstract class AppLocalizations {
   /// **'Musly Wrapped'**
   String get muslyWrapped;
 
-  /// Title when Wrapped is accessed outside seasonal window
+  /// Musly Playback seasonal dialog header
   ///
   /// In en, this message translates to:
-  /// **'Musly Wrapped is Seasonal'**
+  /// **'Musly Playback is Seasonal'**
   String get wrappedSeasonal;
 
-  /// Button to play top songs playlist
+  /// Wrapped summary card play button
   ///
   /// In en, this message translates to:
   /// **'Play Your Top Songs'**
@@ -3753,6 +3828,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Subtle glow effect on currently playing lyric line'**
   String get lyricsGlowEffectSubtitle;
+
+  /// Toggle to keep the screen on while viewing lyrics
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Screen On'**
+  String get lyricsKeepScreenOn;
+
+  /// Subtitle for keep screen on while viewing lyrics toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Prevent the screen from turning off while reading lyrics'**
+  String get lyricsKeepScreenOnSubtitle;
+
+  /// Toggle for inline translated lyrics
+  ///
+  /// In en, this message translates to:
+  /// **'Translate Lyrics'**
+  String get lyricsTranslation;
+
+  /// Subtitle for inline translated lyrics toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Display line-by-line translation below original lyrics'**
+  String get lyricsTranslationSubtitle;
+
+  /// Target language for lyrics translation
+  ///
+  /// In en, this message translates to:
+  /// **'Translation Language'**
+  String get lyricsTranslationLanguage;
+
+  /// Status text while translating lyrics
+  ///
+  /// In en, this message translates to:
+  /// **'Translating lyrics...'**
+  String get translatingLyrics;
+
+  /// Tooltip for toggling lyrics translation
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle lyrics translation'**
+  String get translateLyricsTooltip;
+
+  /// Section title for Lidarr and music discovery settings
+  ///
+  /// In en, this message translates to:
+  /// **'LIDARR & MUSIC DISCOVERY'**
+  String get lidarrDiscoverySection;
+
+  /// Toggle to enable Lidarr integration
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Lidarr Integration'**
+  String get enableLidarr;
+
+  /// Subtitle for Lidarr integration toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Search, monitor, and dispatch album downloads with your Lidarr instance'**
+  String get lidarrSubtitle;
+
+  /// Label for Lidarr host URL setting
+  ///
+  /// In en, this message translates to:
+  /// **'Lidarr Server URL'**
+  String get lidarrHost;
+
+  /// Label for Lidarr API key setting
+  ///
+  /// In en, this message translates to:
+  /// **'Lidarr API Key'**
+  String get lidarrApiKey;
+
+  /// Label for Lidarr quality profile setting
+  ///
+  /// In en, this message translates to:
+  /// **'Quality Profile'**
+  String get lidarrQualityProfile;
+
+  /// Label for Lidarr root folder setting
+  ///
+  /// In en, this message translates to:
+  /// **'Root Music Folder'**
+  String get lidarrRootFolder;
+
+  /// Button to test server connection
+  ///
+  /// In en, this message translates to:
+  /// **'Test Connection'**
+  String get testConnection;
+
+  /// Status text while testing connection
+  ///
+  /// In en, this message translates to:
+  /// **'Testing connection...'**
+  String get testingConnection;
+
+  /// Success message for server connection
+  ///
+  /// In en, this message translates to:
+  /// **'Connected successfully! (v{version})'**
+  String connectionSuccess(String version);
+
+  /// Error message when connection test fails
+  ///
+  /// In en, this message translates to:
+  /// **'Connection failed'**
+  String get connectionFailed;
+
+  /// Label for music discovery and recommendation feature
+  ///
+  /// In en, this message translates to:
+  /// **'Music Discovery'**
+  String get discoverSimilar;
+
+  /// Subtitle for music discovery feature
+  ///
+  /// In en, this message translates to:
+  /// **'Discover similar artists and releases via ListenBrainz'**
+  String get discoverSimilarSubtitle;
+
+  /// Label for searching online music discovery
+  ///
+  /// In en, this message translates to:
+  /// **'Online Discovery'**
+  String get searchOnline;
+
+  /// Button to send an album to Lidarr
+  ///
+  /// In en, this message translates to:
+  /// **'Send to Lidarr'**
+  String get sendToLidarr;
+
+  /// Notification when album is added to Lidarr
+  ///
+  /// In en, this message translates to:
+  /// **'Added to Lidarr! Starting search...'**
+  String get sentToLidarr;
+
+  /// Error when adding album to Lidarr fails
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to add to Lidarr'**
+  String get failedToSendToLidarr;
+
+  /// Header for similar artists section
+  ///
+  /// In en, this message translates to:
+  /// **'Similar Artists'**
+  String get similarArtists;
+
+  /// Header for recommended releases section
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended Releases'**
+  String get recommendedReleases;
+
+  /// Empty state when no releases are found
+  ///
+  /// In en, this message translates to:
+  /// **'No releases found'**
+  String get noReleasesFound;
 
   /// Toggle to hide native desktop window titlebar
   ///
@@ -4018,28 +4255,28 @@ abstract class AppLocalizations {
   /// **'Replay the introductory onboarding experience'**
   String get welcomeTourSubtitle;
 
-  /// Title for developer preview of annual wrapped
+  /// Playback preview in debug mode
   ///
   /// In en, this message translates to:
-  /// **'Musly Playback (Dev Preview)'**
+  /// **'Playback Preview (Test Mode)'**
   String get muslyPlaybackDev;
 
-  /// Subtitle for developer preview of annual wrapped
+  /// Playback preview subtitle
   ///
   /// In en, this message translates to:
-  /// **'Developer test preview of Year-in-Review'**
+  /// **'Explore your Year-in-Review preview directly without waiting for November'**
   String get muslyPlaybackDevSubtitle;
 
-  /// Title for annual playback review
+  /// Musly Playback annual title in settings
   ///
   /// In en, this message translates to:
   /// **'Musly Playback'**
   String get muslyPlaybackAnnual;
 
-  /// Subtitle for annual playback review
+  /// Musly Playback annual subtitle in settings
   ///
   /// In en, this message translates to:
-  /// **'Your annual Year in Review and listening insights'**
+  /// **'Your annual Year-in-Review unlocks automatically every year between late November and mid-January.\n\nKeep listening to music to expand your sonic universe!'**
   String get muslyPlaybackAnnualSubtitle;
 
   /// Section header for support in about tab
@@ -4438,85 +4675,85 @@ abstract class AppLocalizations {
   /// **'Offline mode?'**
   String get offlineModeQuestion;
 
-  /// Playback countdown slide label
+  /// Suspense countdown badge
   ///
   /// In en, this message translates to:
   /// **'DRUMROLL...'**
   String get drumroll;
 
-  /// Playback suspense slide title
+  /// Suspense countdown title
   ///
   /// In en, this message translates to:
   /// **'Ready to discover\nyour #1 song?'**
   String get readyToDiscoverTopSong;
 
-  /// Playback welcome slide button
+  /// Wrapped intro tap to begin button
   ///
   /// In en, this message translates to:
   /// **'Tap to begin'**
   String get tapToBegin;
 
-  /// Playback minutes header
+  /// Wrapped minutes slide header
   ///
   /// In en, this message translates to:
   /// **'MINUTES LISTENED'**
   String get minutesListened;
 
-  /// Playback total hours metric label
+  /// Wrapped total hours metric
   ///
   /// In en, this message translates to:
   /// **'Total hours'**
   String get totalHours;
 
-  /// Playback unique tracks metric label
+  /// Wrapped unique tracks metric
   ///
   /// In en, this message translates to:
   /// **'Unique tracks'**
   String get uniqueTracks;
 
-  /// Playback top songs slide header
+  /// Wrapped top songs slide header
   ///
   /// In en, this message translates to:
   /// **'TOP SONGS'**
   String get topSongsHeader;
 
-  /// Playback top songs title
+  /// Wrapped top songs title
   ///
   /// In en, this message translates to:
   /// **'Your most listened songs'**
   String get yourMostListenedSongs;
 
-  /// Playback top artists header
+  /// Wrapped top artists header
   ///
   /// In en, this message translates to:
   /// **'TOP ARTISTS'**
   String get topArtistsHeader;
 
-  /// Number of plays for a track in Wrapped/Playback
+  /// Song play count
   ///
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 play} other{{count} plays}}'**
   String playsCount(int count);
 
-  /// Badge for the #1 song in Wrapped
+  /// Wrapped top song badge in summary
   ///
   /// In en, this message translates to:
   /// **'Song #1'**
   String get topSongBadge;
 
-  /// Top artist metric label in Wrapped summary
+  /// Top artist metric label
   ///
   /// In en, this message translates to:
   /// **'Top Artist'**
   String get topArtistMetric;
 
-  /// Genre metric label in Wrapped summary
+  /// Genre metric label
   ///
   /// In en, this message translates to:
   /// **'Genre'**
   String get genreMetric;
 
-  /// Header in Wrapped summary slide
+  /// Wrapped summary card header
   ///
   /// In en, this message translates to:
   /// **'MUSLY PLAYBACK'**
@@ -4552,13 +4789,13 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 nearby device found} other{{count} nearby devices found}}'**
   String nearbyDevicesFound(int count);
 
-  /// Minutes label
+  /// Minutes metric label
   ///
   /// In en, this message translates to:
   /// **'Minutes'**
   String get minutes;
 
-  /// Now playing upper-case badge/header
+  /// Wrapped now playing badge
   ///
   /// In en, this message translates to:
   /// **'NOW PLAYING'**
@@ -5151,6 +5388,684 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No lyrics available'**
   String get noLyricsFound;
+
+  /// Material You wallpaper dynamic color option
+  ///
+  /// In en, this message translates to:
+  /// **'Material You (Dynamic Color)'**
+  String get dynamicColor;
+
+  /// Musly Playback / Wrapped title
+  ///
+  /// In en, this message translates to:
+  /// **'Musly Playback'**
+  String get muslyPlayback;
+
+  /// Wrapped loading subtitle
+  ///
+  /// In en, this message translates to:
+  /// **'Synthesizing your listening universe'**
+  String get synthesizingUniverse;
+
+  /// Suspense countdown subtitle
+  ///
+  /// In en, this message translates to:
+  /// **'Get ready for the beat drop...'**
+  String get getReadyForBeatDrop;
+
+  /// Wrapped intro slide title with year
+  ///
+  /// In en, this message translates to:
+  /// **'Your {year}\nin Sound'**
+  String yourYearInSound(int year);
+
+  /// Wrapped intro slide subtitle
+  ///
+  /// In en, this message translates to:
+  /// **'You explored sonic depths, relived moments, and built memories through music.'**
+  String get yourYearInSoundSubtitle;
+
+  /// Wrapped chronotype slide header
+  ///
+  /// In en, this message translates to:
+  /// **'YOUR MUSICAL CHRONOTYPE'**
+  String get yourMusicalChronotype;
+
+  /// Wrapped genre slide header
+  ///
+  /// In en, this message translates to:
+  /// **'GENRE GALAXY'**
+  String get genreGalaxy;
+
+  /// Wrapped genre slide title
+  ///
+  /// In en, this message translates to:
+  /// **'The sounds that guided you'**
+  String get soundsThatGuidedYou;
+
+  /// Wrapped top artists title
+  ///
+  /// In en, this message translates to:
+  /// **'Your musical anchors'**
+  String get yourMusicalAnchors;
+
+  /// Wrapped personality slide header
+  ///
+  /// In en, this message translates to:
+  /// **'YOUR LISTENING PERSONALITY'**
+  String get yourListeningPersonality;
+
+  /// Wrapped home banner subtitle
+  ///
+  /// In en, this message translates to:
+  /// **'Your Year in Review is ready!'**
+  String get yourYearInReviewIsReady;
+
+  /// Chronotype name for night listener
+  ///
+  /// In en, this message translates to:
+  /// **'Midnight Wanderer 🌙'**
+  String get chronotypeMidnightWanderer;
+
+  /// Chronotype description for night listener
+  ///
+  /// In en, this message translates to:
+  /// **'Your deepest music moments unfold late at night when the world is quiet.'**
+  String get chronotypeMidnightWandererDesc;
+
+  /// Chronotype name for morning listener
+  ///
+  /// In en, this message translates to:
+  /// **'Sunrise Harmonizer ☀️'**
+  String get chronotypeSunriseHarmonizer;
+
+  /// Chronotype description for morning listener
+  ///
+  /// In en, this message translates to:
+  /// **'You kickstart every morning with rhythm, setting the soundtrack for the entire day.'**
+  String get chronotypeSunriseHarmonizerDesc;
+
+  /// Chronotype name for afternoon listener
+  ///
+  /// In en, this message translates to:
+  /// **'Afternoon Flow ⚡'**
+  String get chronotypeAfternoonFlow;
+
+  /// Chronotype description for afternoon listener
+  ///
+  /// In en, this message translates to:
+  /// **'Midday is your prime listening peak, powering through your momentum with high-energy sound.'**
+  String get chronotypeAfternoonFlowDesc;
+
+  /// Chronotype name for evening listener
+  ///
+  /// In en, this message translates to:
+  /// **'Twilight Lounger 🌆'**
+  String get chronotypeTwilightLounger;
+
+  /// Chronotype description for evening listener
+  ///
+  /// In en, this message translates to:
+  /// **'Evenings are made for unwinding and losing yourself in immersive album journeys.'**
+  String get chronotypeTwilightLoungerDesc;
+
+  /// Archetype title for Luminary
+  ///
+  /// In en, this message translates to:
+  /// **'The Luminary'**
+  String get archetypeLuminary;
+
+  /// Archetype badge for Luminary
+  ///
+  /// In en, this message translates to:
+  /// **'SONIC EXPLORER'**
+  String get archetypeLuminaryBadge;
+
+  /// Archetype description for Luminary
+  ///
+  /// In en, this message translates to:
+  /// **'You shine light on diverse genres and constantly seek out fresh musical horizons.'**
+  String get archetypeLuminaryDesc;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Eclectic Taste'**
+  String get archetypeLuminaryTrait1;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Genre Fluid'**
+  String get archetypeLuminaryTrait2;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'High Discovery'**
+  String get archetypeLuminaryTrait3;
+
+  /// Archetype title for Devotee
+  ///
+  /// In en, this message translates to:
+  /// **'The Devotee'**
+  String get archetypeDevotee;
+
+  /// Archetype badge for Devotee
+  ///
+  /// In en, this message translates to:
+  /// **'SUPERFAN'**
+  String get archetypeDevoteeBadge;
+
+  /// Archetype description for Devotee
+  ///
+  /// In en, this message translates to:
+  /// **'When you love an artist or album, you listen on repeat with unmatched dedication.'**
+  String get archetypeDevoteeDesc;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Deep Loyalty'**
+  String get archetypeDevoteeTrait1;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Album Listener'**
+  String get archetypeDevoteeTrait2;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Emotional Bond'**
+  String get archetypeDevoteeTrait3;
+
+  /// Archetype title for Night Owl
+  ///
+  /// In en, this message translates to:
+  /// **'The Night Owl'**
+  String get archetypeNightOwl;
+
+  /// Archetype badge for Night Owl
+  ///
+  /// In en, this message translates to:
+  /// **'NOCTURNAL VIBES'**
+  String get archetypeNightOwlBadge;
+
+  /// Archetype description for Night Owl
+  ///
+  /// In en, this message translates to:
+  /// **'Your soul belongs to midnight soundscapes, atmospheric chords, and starry listening sessions.'**
+  String get archetypeNightOwlDesc;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Atmospheric'**
+  String get archetypeNightOwlTrait1;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Introspective'**
+  String get archetypeNightOwlTrait2;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Late-Night Flow'**
+  String get archetypeNightOwlTrait3;
+
+  /// Archetype title for Sunrise Harmonizer
+  ///
+  /// In en, this message translates to:
+  /// **'The Sunrise Harmonizer'**
+  String get archetypeSunrise;
+
+  /// Archetype badge for Sunrise Harmonizer
+  ///
+  /// In en, this message translates to:
+  /// **'ENERGY CATALYST'**
+  String get archetypeSunriseBadge;
+
+  /// Archetype description for Sunrise Harmonizer
+  ///
+  /// In en, this message translates to:
+  /// **'You wake up the world with high vibrations and let optimistic melodies spark your day.'**
+  String get archetypeSunriseDesc;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Uplifting'**
+  String get archetypeSunriseTrait1;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Morning Energy'**
+  String get archetypeSunriseTrait2;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Rhythmic Drive'**
+  String get archetypeSunriseTrait3;
+
+  /// Archetype title for Sonic Alchemist
+  ///
+  /// In en, this message translates to:
+  /// **'The Sonic Alchemist'**
+  String get archetypeAlchemist;
+
+  /// Archetype badge for Sonic Alchemist
+  ///
+  /// In en, this message translates to:
+  /// **'VIBE CURATOR'**
+  String get archetypeAlchemistBadge;
+
+  /// Archetype description for Sonic Alchemist
+  ///
+  /// In en, this message translates to:
+  /// **'You transmute everyday moments into cinematic experiences with perfectly curated soundtracks.'**
+  String get archetypeAlchemistDesc;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Curator Instinct'**
+  String get archetypeAlchemistTrait1;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Cinematic Vibe'**
+  String get archetypeAlchemistTrait2;
+
+  /// Archetype trait
+  ///
+  /// In en, this message translates to:
+  /// **'Mood Master'**
+  String get archetypeAlchemistTrait3;
+
+  /// Percentile badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 0.5% Global Listener'**
+  String get percentileTop05;
+
+  /// Percentile badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 1% Global Listener'**
+  String get percentileTop1;
+
+  /// Percentile badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 5% Global Listener'**
+  String get percentileTop5;
+
+  /// Percentile badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 10% Global Listener'**
+  String get percentileTop10;
+
+  /// Percentile badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top Music Aficionado'**
+  String get percentileTopAficionado;
+
+  /// Superfan badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 0.1% Superfan'**
+  String get superfanBadge01;
+
+  /// Fan badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 1% Fan'**
+  String get superfanBadge1;
+
+  /// Fan badge
+  ///
+  /// In en, this message translates to:
+  /// **'Top 5% Fan'**
+  String get superfanBadge5;
+
+  /// No description provided for @tabAndroidAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Auto'**
+  String get tabAndroidAuto;
+
+  /// No description provided for @androidAutoNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Auto is not supported on this device.'**
+  String get androidAutoNotSupported;
+
+  /// No description provided for @androidAutoCategories.
+  ///
+  /// In en, this message translates to:
+  /// **'Categories'**
+  String get androidAutoCategories;
+
+  /// No description provided for @androidAutoPerformance.
+  ///
+  /// In en, this message translates to:
+  /// **'Performance'**
+  String get androidAutoPerformance;
+
+  /// No description provided for @androidAutoShowRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Recent'**
+  String get androidAutoShowRecent;
+
+  /// No description provided for @androidAutoShowFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Favorites'**
+  String get androidAutoShowFavorites;
+
+  /// No description provided for @androidAutoShowAlbums.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Albums'**
+  String get androidAutoShowAlbums;
+
+  /// No description provided for @androidAutoShowArtists.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Artists'**
+  String get androidAutoShowArtists;
+
+  /// No description provided for @androidAutoShowPlaylists.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Playlists'**
+  String get androidAutoShowPlaylists;
+
+  /// No description provided for @androidAutoShowGenres.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Genres'**
+  String get androidAutoShowGenres;
+
+  /// No description provided for @androidAutoShowRadio.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Radio'**
+  String get androidAutoShowRadio;
+
+  /// No description provided for @androidAutoShowDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Downloads'**
+  String get androidAutoShowDownloads;
+
+  /// No description provided for @androidAutoMaxItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Item Limit'**
+  String get androidAutoMaxItems;
+
+  /// No description provided for @androidAutoMaxItemsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Maximum number of items to load per category'**
+  String get androidAutoMaxItemsDesc;
+
+  /// No description provided for @androidAutoNowPlaying.
+  ///
+  /// In en, this message translates to:
+  /// **'Now Playing'**
+  String get androidAutoNowPlaying;
+
+  /// No description provided for @androidAutoRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent'**
+  String get androidAutoRecent;
+
+  /// No description provided for @androidAutoFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites'**
+  String get androidAutoFavorites;
+
+  /// No description provided for @androidAutoAlbums.
+  ///
+  /// In en, this message translates to:
+  /// **'Albums'**
+  String get androidAutoAlbums;
+
+  /// No description provided for @androidAutoArtists.
+  ///
+  /// In en, this message translates to:
+  /// **'Artists'**
+  String get androidAutoArtists;
+
+  /// No description provided for @androidAutoPlaylists.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlists'**
+  String get androidAutoPlaylists;
+
+  /// No description provided for @androidAutoGenres.
+  ///
+  /// In en, this message translates to:
+  /// **'Genres'**
+  String get androidAutoGenres;
+
+  /// No description provided for @androidAutoRadio.
+  ///
+  /// In en, this message translates to:
+  /// **'Radio'**
+  String get androidAutoRadio;
+
+  /// No description provided for @androidAutoDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloads'**
+  String get androidAutoDownloads;
+
+  /// No description provided for @androidAutoShuffle.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle'**
+  String get androidAutoShuffle;
+
+  /// No description provided for @androidAutoQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'Queue'**
+  String get androidAutoQueue;
+
+  /// No description provided for @androidAutoEmptyFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'No favorite songs'**
+  String get androidAutoEmptyFavorites;
+
+  /// No description provided for @androidAutoEmptyRadio.
+  ///
+  /// In en, this message translates to:
+  /// **'No radio stations configured'**
+  String get androidAutoEmptyRadio;
+
+  /// No description provided for @androidAutoEmptyDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'No downloaded songs'**
+  String get androidAutoEmptyDownloads;
+
+  /// No description provided for @androidAutoLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading…'**
+  String get androidAutoLoading;
+
+  /// No description provided for @androidAutoOnlineStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Online Stream'**
+  String get androidAutoOnlineStream;
+
+  /// No description provided for @androidAutoServerSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Server'**
+  String get androidAutoServerSection;
+
+  /// No description provided for @androidAutoDefaultServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Default Server'**
+  String get androidAutoDefaultServer;
+
+  /// No description provided for @androidAutoDefaultServerDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Select which server to use when you start Android Auto'**
+  String get androidAutoDefaultServerDesc;
+
+  /// No description provided for @androidAutoUseActiveServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Use app\'s active server'**
+  String get androidAutoUseActiveServer;
+
+  /// Settings section header for desktop overlay recommendation
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop Overlay'**
+  String get desktopOverlaySection;
+
+  /// Title for Spotverlay desktop overlay
+  ///
+  /// In en, this message translates to:
+  /// **'Spotverlay'**
+  String get spotverlayTitle;
+
+  /// Message recommending Spotverlay desktop overlay for Musly
+  ///
+  /// In en, this message translates to:
+  /// **'If you want a beautiful and lightweight \"Made for Musly\" overlay, you can use Spotverlay (https://github.com/dddevid/Spotverlay)'**
+  String get spotverlayDescription;
+
+  /// Tooltip and action to remove a song from the playback queue
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from queue'**
+  String get removeFromQueue;
+
+  /// Button to generate and queue similar songs when queue is low
+  ///
+  /// In en, this message translates to:
+  /// **'Generate more songs'**
+  String get generateMoreSongs;
+
+  /// Loading state message when searching and adding similar songs
+  ///
+  /// In en, this message translates to:
+  /// **'Finding similar songs…'**
+  String get generatingSimilarSongs;
+
+  /// Notification when similar songs are added to the queue
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 similar song added to queue} other{{count} similar songs added to queue}}'**
+  String similarSongsAdded(int count);
+
+  /// Notification when no similar songs could be found
+  ///
+  /// In en, this message translates to:
+  /// **'No similar songs found'**
+  String get noSimilarSongsFound;
+
+  /// Label for choosing audio quality for offline downloads
+  ///
+  /// In en, this message translates to:
+  /// **'Download Quality'**
+  String get downloadQuality;
+
+  /// Subtitle describing the download quality setting
+  ///
+  /// In en, this message translates to:
+  /// **'Audio quality for downloaded songs'**
+  String get downloadQualitySubtitle;
+
+  /// Header for visualizer section in display settings
+  ///
+  /// In en, this message translates to:
+  /// **'Music Visualizer'**
+  String get visualizerSection;
+
+  /// Toggle to enable music visualizer in Now Playing
+  ///
+  /// In en, this message translates to:
+  /// **'Music Visualizer'**
+  String get visualizerEnable;
+
+  /// Subtitle for music visualizer toggle
+  ///
+  /// In en, this message translates to:
+  /// **'Show real-time audio visualization in Now Playing'**
+  String get visualizerEnableSubtitle;
+
+  /// Label for visualizer style selector
+  ///
+  /// In en, this message translates to:
+  /// **'Visualizer Style'**
+  String get visualizerStyle;
+
+  /// Spectrum bars visualizer style
+  ///
+  /// In en, this message translates to:
+  /// **'Spectrum Bars'**
+  String get visualizerStyleBars;
+
+  /// Waveform visualizer style
+  ///
+  /// In en, this message translates to:
+  /// **'Waveform'**
+  String get visualizerStyleWave;
+
+  /// Radial ring visualizer style
+  ///
+  /// In en, this message translates to:
+  /// **'Radial Ring'**
+  String get visualizerStyleCircle;
+
+  /// Label for visualizer color mode selector
+  ///
+  /// In en, this message translates to:
+  /// **'Visualizer Colors'**
+  String get visualizerColorMode;
+
+  /// Use app accent color for visualizer
+  ///
+  /// In en, this message translates to:
+  /// **'Accent Color'**
+  String get visualizerColorAccent;
+
+  /// Use dynamic colors extracted from album artwork
+  ///
+  /// In en, this message translates to:
+  /// **'Album Artwork Palette'**
+  String get visualizerColorArtwork;
+
+  /// Rainbow gradient for visualizer
+  ///
+  /// In en, this message translates to:
+  /// **'Rainbow Spectrum'**
+  String get visualizerColorRainbow;
 }
 
 class _AppLocalizationsDelegate

@@ -1,54 +1,94 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
+# Miscellaneous / OS files
 .DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
-musly-1.0.4-setup.exe
-.claude/
-/discord_sdk_temp
-# lib/services/analytics_service.dart
-.env
-test_server_config.json
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+.directory
 
-# IntelliJ related
+# Temporary, logs and backups
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+*.pid
+.history
+.buildlog/
+
+# Compiled / Binaries / Installers
+*.class
+*.pyc
+*.exe
+*.apk
+*.aab
+*.dmg
+*.AppImage
+*.tar.gz
+musly-*-setup.exe
+
+# Secret / Environment / Config files
+.env
+.env.*
+!.env.example
+test_server_config.json
+key.properties
+*.keystore
+*.jks
+*.p12
+*.pem
+
+# IntelliJ / Android Studio
 *.iml
 *.ipr
 *.iws
 .idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
+# Flutter / Dart / Pub
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
 /build/
+**/ephemeral/
+**/doc/api/
 /coverage/
+*.lcov
+test-results/
 
-# Symbolication related
+# Symbolication & Obfuscation
 app.*.symbols
-
-# Obfuscation related
 app.*.map.json
 
-# Android Studio will place build artifacts here
+# Android Studio & Gradle
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.gradle/
+/android/local.properties
+/android/captures/
+
+# iOS / macOS
+**/ios/Flutter/.last_build_id
+**/ios/Flutter/ephemeral/
+**/macos/Flutter/ephemeral/
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+xcuserdata/
 
 # Fastlane
 **/fastlane/report.xml
@@ -58,3 +98,21 @@ app.*.map.json
 **/fastlane/README.md
 .bundle/
 vendor/bundle/
+
+# Node / Web (e.g. react-website)
+**/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Other tools & project specific
+.atom/
+.build/
+.svn/
+.swiftpm/
+migrate_working_dir/
+.claude/
+/discord_sdk_temp
+.widget_preview/
+.agents/
+skills-lock.json

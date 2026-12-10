@@ -12,7 +12,7 @@ const platforms = [
         status: 'available',
         badge: 'APK Direct',
         description: 'Android 6.0+',
-        link: 'https://github.com/ijlaal1610/musly/releases/latest',
+        link: 'https://github.com/ijlaal1610/Musly/releases/latest',
     },
     {
         name: 'Windows',
@@ -20,7 +20,7 @@ const platforms = [
         status: 'available',
         badge: 'Installer',
         description: 'Windows 10/11',
-        link: 'https://github.com/ijlaal1610/musly/releases/latest',
+        link: 'https://github.com/ijlaal1610/Musly/releases/latest',
     },
     {
         name: 'iOS',
@@ -28,7 +28,7 @@ const platforms = [
         status: 'available',
         badge: 'IPA',
         description: 'iOS 14+',
-        link: 'https://github.com/ijlaal1610/musly/releases/latest',
+        link: 'https://github.com/ijlaal1610/Musly/releases/latest',
     },
     {
         name: 'macOS',
@@ -36,7 +36,7 @@ const platforms = [
         status: 'available',
         badge: 'DMG',
         description: 'macOS 11+',
-        link: 'https://github.com/ijlaal1610/musly/releases/latest',
+        link: 'https://github.com/ijlaal1610/Musly/releases/latest',
     },
     {
         name: 'Linux',
@@ -44,7 +44,7 @@ const platforms = [
         status: 'available',
         badge: 'AppImage / deb',
         description: 'Ubuntu, Arch, etc.',
-        link: 'https://github.com/ijlaal1610/musly/releases/latest',
+        link: 'https://github.com/ijlaal1610/Musly/releases/latest',
     },
 ]
 
@@ -70,7 +70,7 @@ export default function DownloadSection() {
                     <FadeIn delay={0.1}>
                         <div className="dl-version">
                             <div className="dl-version-dot" />
-                            <span className="dl-version-name">{version ?? 'v2.0.1'}</span>
+                            <span className="dl-version-name">{version ?? 'v2.0.3'}</span>
                             <span className="dl-version-sep">·</span>
                             <span className="dl-version-date">{date ?? 'Latest release'}</span>
                         </div>
@@ -123,7 +123,7 @@ export default function DownloadSection() {
                             </div>
                         </div>
                         <a
-                            href="https://github.com/ijlaal1610/musly"
+                            href="https://github.com/ijlaal1610/Musly"
                             target="_blank"
                             rel="noopener noreferrer"
                             className="btn btn-secondary"

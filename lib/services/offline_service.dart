@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
+import 'wakelock_service.dart';
 import '../models/song.dart';
 import '../models/playlist.dart';
 import 'subsonic_service.dart';
@@ -72,12 +73,8 @@ class OfflineService {
     DownloadState(),
   );
 
-  /// Reactive set of song IDs that are confirmed downloaded on disk.
-  /// Widgets can listen to this to show/hide the green checkmark badge.
   final ValueNotifier<Set<String>> downloadedSongIds = ValueNotifier({});
 
-  /// Per-batch download log, cleared at the start of each batch.
-  /// Used by the Active Downloads detail screen.
   final ValueNotifier<List<DownloadLogEntry>> downloadLog = ValueNotifier([]);
 
   bool _isBackgroundDownloadActive = false;
@@ -88,28 +85,28 @@ class OfflineService {
   static const String _keyQueuedPlaylists = 'offline_queued_playlists';
   static const String _keyQueuedPlaylistData = 'offline_queued_playlist_data';
   static const String _keyDownloadedPlaylists = 'offline_downloaded_playlists';
+  static const String _keyPlaylistTracks = 'offline_playlist_tracks';
   static const String _keyParallelDownloads = 'parallel_downloads_count';
   static const String _keyKeepScreenOn = 'offline_keep_screen_on';
   static const String _keyCustomDownloadPath = 'offline_custom_download_path';
+  static const String _keyAutoDownloadFavorites = 'offline_auto_download_favorites';
+  static const String _keyDownloadBitrate = 'offline_download_bitrate';
 
   static const int _defaultParallelDownloads = 3;
   static const int _maxParallelDownloads = 5;
 
   Map<String, int> _expectedSizes = {};
 
-  /// Playlist IDs that have been queued for download but aren't fully done.
-  /// Drives the outline-check badge in playlist list views.
   final ValueNotifier<Set<String>> queuedPlaylistIds = ValueNotifier({});
 
-  /// Playlist IDs the user explicitly completed downloading (intent-based).
-  /// Drives the solid-check badge — decoupled from individual song file presence
-  /// so cross-playlist songs don't create false positives.
   final ValueNotifier<Set<String>> downloadedPlaylistIds = ValueNotifier({});
 
-  /// playlistId → serialised song list, so we can resume without LibraryProvider.
   Map<String, List<Map<String, dynamic>>> _queuedPlaylistData = {};
 
-  /// Sequential download queue: each entry is (playlistId, songs).
+  /// The track list of each playlist download, kept after it completes (unlike
+  /// [_queuedPlaylistData]) so the playlist can be listed with no connection.
+  Map<String, List<Map<String, dynamic>>> _playlistTracks = {};
+
   final List<({String playlistId, List<Song> songs, SubsonicService service})>
       _downloadQueue = [];
   bool _queueProcessorRunning = false;
@@ -139,7 +136,9 @@ class OfflineService {
   Future<void> initialize() async {
     _prefs ??= await SharedPreferences.getInstance();
     final customPath = _prefs?.getString(_keyCustomDownloadPath);
-    if (customPath != null && customPath.isNotEmpty && Directory(customPath).existsSync()) {
+    if (customPath != null &&
+        customPath.isNotEmpty &&
+        Directory(customPath).existsSync()) {
       _offlineDir = customPath;
     } else {
       final dir = await getApplicationDocumentsDirectory();
@@ -151,7 +150,6 @@ class OfflineService {
       await offlineDirectory.create(recursive: true);
     }
 
-    // Load expected sizes map
     final sizesJson = _prefs?.getString(_keyExpectedSizes);
     if (sizesJson != null) {
       try {
@@ -160,18 +158,14 @@ class OfflineService {
       } catch (_) {}
     }
 
-    // Seed from SharedPrefs first
     final prefsIds = getDownloadedSongIds().toSet();
 
-    // Reconcile with disk: any valid .mp3 on disk that isn't in the index
-    // gets added (handles interrupted downloads where file landed but prefs
-    // weren't updated before the app was killed)
     final diskIds = <String>{};
     final offDir = Directory(_offlineDir!);
     if (await offDir.exists()) {
       await for (final entity in offDir.list()) {
         if (entity is File && entity.path.endsWith('.mp3')) {
-          final songId = entity.path.split('/').last.replaceAll('.mp3', '');
+          final songId = p.basenameWithoutExtension(entity.path);
           if (_isFileValid(songId, entity)) diskIds.add(songId);
         }
       }
@@ -183,7 +177,6 @@ class OfflineService {
     }
     downloadedSongIds.value = merged;
 
-    // Load queued playlist tracking
     final queuedIds = _prefs?.getStringList(_keyQueuedPlaylists) ?? [];
     final queuedDataJson = _prefs?.getString(_keyQueuedPlaylistData);
     if (queuedDataJson != null) {
@@ -196,34 +189,55 @@ class OfflineService {
     }
     queuedPlaylistIds.value = queuedIds.toSet();
 
-    // Load intent-based downloaded playlist tracking
-    final downloadedPlaylistList = _prefs?.getStringList(_keyDownloadedPlaylists) ?? [];
+    final downloadedPlaylistList =
+        _prefs?.getStringList(_keyDownloadedPlaylists) ?? [];
     downloadedPlaylistIds.value = downloadedPlaylistList.toSet();
 
-    // Unmark any playlists that are now fully on disk
+    _playlistTracks = {};
+    final playlistTracksJson = _prefs?.getString(_keyPlaylistTracks);
+    if (playlistTracksJson != null) {
+      try {
+        final raw = json.decode(playlistTracksJson) as Map<String, dynamic>;
+        for (final entry in raw.entries) {
+          // Converted now, one playlist at a time: a lazy cast would throw
+          // later, when the playlist is opened, and one bad entry must not
+          // cost the others.
+          try {
+            _playlistTracks[entry.key] = (entry.value as List)
+                .map((s) => Map<String, dynamic>.from(s as Map))
+                .toList();
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
     await _checkAndUnmarkCompleted(merged);
   }
 
-  /// Removes playlists from the queued set if all their songs are now present.
   Future<void> _checkAndUnmarkCompleted(Set<String> presentIds) async {
     final nowDone = <String>{};
     for (final playlistId in queuedPlaylistIds.value) {
       final data = _queuedPlaylistData[playlistId];
       if (data == null || data.isEmpty) continue;
-      final songIds = data.map((s) => s['id']?.toString() ?? '').where((id) => id.isNotEmpty);
+      final songIds = data
+          .map((s) => s['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty);
       if (songIds.every(presentIds.contains)) nowDone.add(playlistId);
     }
     if (nowDone.isEmpty) return;
-    for (final id in nowDone) { _queuedPlaylistData.remove(id); }
+    for (final id in nowDone) {
+      _queuedPlaylistData.remove(id);
+    }
     queuedPlaylistIds.value = queuedPlaylistIds.value.difference(nowDone);
     downloadedPlaylistIds.value = {...downloadedPlaylistIds.value, ...nowDone};
-    await _prefs?.setStringList(_keyQueuedPlaylists, queuedPlaylistIds.value.toList());
-    await _prefs?.setString(_keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
-    await _prefs?.setStringList(_keyDownloadedPlaylists, downloadedPlaylistIds.value.toList());
+    await _prefs?.setStringList(
+        _keyQueuedPlaylists, queuedPlaylistIds.value.toList());
+    await _prefs?.setString(
+        _keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
+    await _prefs?.setStringList(
+        _keyDownloadedPlaylists, downloadedPlaylistIds.value.toList());
   }
 
-  /// Queue a playlist for download. If the processor isn't running, start it.
-  /// Multiple calls stack up and are processed sequentially.
   Future<void> queuePlaylistDownload(
     String playlistId,
     List<Song> songs,
@@ -231,20 +245,21 @@ class OfflineService {
   ) async {
     if (_offlineDir == null) await initialize();
 
-    // Persist queued state so outline badge appears immediately
     _queuedPlaylistData[playlistId] = songs.map((s) => s.toJson()).toList();
     queuedPlaylistIds.value = {...queuedPlaylistIds.value, playlistId};
-    await _prefs?.setStringList(_keyQueuedPlaylists, queuedPlaylistIds.value.toList());
-    await _prefs?.setString(_keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
+    await _prefs?.setStringList(
+        _keyQueuedPlaylists, queuedPlaylistIds.value.toList());
+    await _prefs?.setString(
+        _keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
 
-    // Filter to only songs that still need downloading
     final missing = songs.where((s) => !isSongDownloaded(s.id)).toList();
     if (missing.isEmpty) {
       await _checkAndUnmarkCompleted(downloadedSongIds.value);
       return;
     }
 
-    _downloadQueue.add((playlistId: playlistId, songs: missing, service: subsonicService));
+    _downloadQueue.add(
+        (playlistId: playlistId, songs: missing, service: subsonicService));
     _startQueueProcessor();
   }
 
@@ -260,8 +275,7 @@ class OfflineService {
       _activePlaylistId = entry.playlistId;
       await startBackgroundDownload(entry.songs, entry.service);
       _activePlaylistId = null;
-      // If every song in this playlist landed on disk, record it as fully downloaded.
-      // playlistData may be null if cancelPlaylistDownload ran during the download.
+
       final playlistData = _queuedPlaylistData[entry.playlistId];
       if (playlistData != null && playlistData.isNotEmpty) {
         final presentIds = downloadedSongIds.value;
@@ -269,21 +283,28 @@ class OfflineService {
           (s) => presentIds.contains(s['id']?.toString() ?? ''),
         );
         if (allDone) {
-          downloadedPlaylistIds.value = {...downloadedPlaylistIds.value, entry.playlistId};
-          await _prefs?.setStringList(_keyDownloadedPlaylists, downloadedPlaylistIds.value.toList());
+          downloadedPlaylistIds.value = {
+            ...downloadedPlaylistIds.value,
+            entry.playlistId
+          };
+          await _prefs?.setStringList(
+              _keyDownloadedPlaylists, downloadedPlaylistIds.value.toList());
         }
       }
-      // Always clear queued state after the attempt (cancel may have already done this).
+
       _queuedPlaylistData.remove(entry.playlistId);
-      queuedPlaylistIds.value = queuedPlaylistIds.value.difference({entry.playlistId});
-      await _prefs?.setStringList(_keyQueuedPlaylists, queuedPlaylistIds.value.toList());
-      await _prefs?.setString(_keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
+      queuedPlaylistIds.value =
+          queuedPlaylistIds.value.difference({entry.playlistId});
+      await _prefs?.setStringList(
+          _keyQueuedPlaylists, queuedPlaylistIds.value.toList());
+      await _prefs?.setString(
+          _keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
     }
     _queueProcessorRunning = false;
   }
 
-  /// Called at startup to re-queue any playlists that were interrupted.
-  Future<void> resumeIncompleteDownloads(SubsonicService subsonicService) async {
+  Future<void> resumeIncompleteDownloads(
+      SubsonicService subsonicService) async {
     if (_queuedPlaylistData.isEmpty) return;
     for (final entry in _queuedPlaylistData.entries) {
       final missing = entry.value
@@ -291,13 +312,82 @@ class OfflineService {
           .where((s) => !isSongDownloaded(s.id))
           .toList();
       if (missing.isEmpty) continue;
-      _downloadQueue.add((playlistId: entry.key, songs: missing, service: subsonicService));
+      _downloadQueue.add(
+          (playlistId: entry.key, songs: missing, service: subsonicService));
     }
     if (_downloadQueue.isNotEmpty) _startQueueProcessor();
   }
 
-  /// Returns true if the file on disk is complete.
-  /// Uses the stored expected size when available, falls back to 64 KB floor.
+  /// Download tracks added to an already-downloaded playlist since it finished.
+  ///
+  /// [_processQueue] drops a playlist's track list once it completes, and
+  /// [resumeIncompleteDownloads] only walks playlists still in the queue, so a
+  /// finished playlist was never examined again. [songs] is the playlist as the
+  /// caller just fetched it. Returns whether anything was queued.
+  ///
+  /// The playlist stays marked downloaded while the new tracks download: if
+  /// one fails, the playlist is stale but still listed offline, rather than
+  /// dropped from the offline views. Tracks removed from the playlist are left
+  /// on disk, since they may belong to another download.
+  Future<bool> topUpDownloadedPlaylist(
+    String playlistId,
+    List<Song> songs,
+    SubsonicService subsonicService,
+  ) async {
+    if (_offlineMode) return false;
+    if (_offlineDir == null) await initialize();
+    // Only playlists the user chose to download, and not while a download of
+    // this one is already queued: opening the screen again must not add a
+    // duplicate job.
+    if (!downloadedPlaylistIds.value.contains(playlistId)) return false;
+    if (queuedPlaylistIds.value.contains(playlistId)) return false;
+    // Albums share downloadedPlaylistIds, and so do all server profiles, so
+    // the id alone may belong to another download. One that really is this
+    // playlist has some of its tracks on disk.
+    if (!songs.any((s) => isSongDownloaded(s.id))) return false;
+    if (songs.every((s) => isSongDownloaded(s.id))) return false;
+
+    await queuePlaylistDownload(playlistId, songs, subsonicService);
+    return true;
+  }
+
+  /// The tracks of a playlist downloaded on this device, as last seen online,
+  /// or null if none are stored.
+  List<Song>? getPlaylistTracks(String playlistId) {
+    final tracks = _playlistTracks[playlistId];
+    if (tracks == null) return null;
+    return tracks.map(Song.fromJson).toList();
+  }
+
+  /// Stores [songs] as the track list of a playlist the user is downloading,
+  /// so the playlist can still be listed with no connection.
+  Future<void> rememberPlaylistTracks(
+      String playlistId, List<Song> songs) async {
+    if (_prefs == null) await initialize();
+    _playlistTracks[playlistId] = songs.map((s) => s.toJson()).toList();
+    await _prefs?.setString(_keyPlaylistTracks, json.encode(_playlistTracks));
+  }
+
+  /// Keeps a downloaded playlist's stored tracks current. [songs] is the
+  /// playlist as just fetched from the server.
+  ///
+  /// Also stores the tracks of a playlist downloaded before track lists were
+  /// kept. Albums share downloadedPlaylistIds and the stored track lists, and
+  /// so do all server profiles, so the id alone may belong to another
+  /// download. One that really is this playlist has some of its tracks on
+  /// disk; that is checked on every refresh, so another server's playlist
+  /// with the same id cannot overwrite a stored one.
+  Future<void> refreshPlaylistTracks(
+      String playlistId, List<Song> songs) async {
+    if (_prefs == null) await initialize();
+    if (!songs.any((s) => isSongDownloaded(s.id))) return;
+    if (!_playlistTracks.containsKey(playlistId) &&
+        !downloadedPlaylistIds.value.contains(playlistId)) {
+      return;
+    }
+    await rememberPlaylistTracks(playlistId, songs);
+  }
+
   bool _isFileValid(String songId, File file) {
     try {
       final len = file.lengthSync();
@@ -305,7 +395,7 @@ class OfflineService {
       if (expected != null && expected > 0) {
         return len >= expected;
       }
-      return len >= 65536;
+      return len >= 16384;
     } catch (_) {
       return false;
     }
@@ -343,10 +433,22 @@ class OfflineService {
     return null;
   }
 
+  int getDownloadBitrate() {
+    return _prefs?.getInt(_keyDownloadBitrate) ?? 0;
+  }
+
+  Future<void> setDownloadBitrate(int bitrate) async {
+    await _prefs?.setInt(_keyDownloadBitrate, bitrate);
+  }
+
   String? getLocalCoverArtPathByCoverArtId(String? coverArtId) {
-    if (_offlineDir == null || coverArtId == null || coverArtId.isEmpty) return null;
+    if (_offlineDir == null || coverArtId == null || coverArtId.isEmpty) {
+      return null;
+    }
     final path = _getCoverArtByArtIdPath(coverArtId);
-    if (File(path).existsSync()) return path;
+    if (File(path).existsSync()) {
+      return path;
+    }
     return null;
   }
 
@@ -406,8 +508,6 @@ class OfflineService {
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
-  /// Returns (downloaded, total) for a list of songs — used by the
-  /// Playlist Status settings panel.
   (int, int) getPlaylistDownloadStatus(List<Song> songs) {
     final ids = downloadedSongIds.value;
     final downloaded = songs.where((s) => ids.contains(s.id)).length;
@@ -418,19 +518,22 @@ class OfflineService {
     Song song,
     SubsonicService subsonicService, {
     Function(double progress)? onProgress,
+    int? customBitrate,
   }) async {
     if (_offlineDir == null) await initialize();
 
-    // Persist expected size before downloading so reconciliation can use it
-    // even if the app is killed mid-download.
-    if (song.size != null && song.size! > 0) {
+    final bitrate = customBitrate ?? getDownloadBitrate();
+    final isTranscoded = bitrate > 0;
+
+    if (!isTranscoded && song.size != null && song.size! > 0) {
       await _persistExpectedSize(song.id, song.size!);
     }
 
     final filePath = _getSongPath(song.id);
     try {
-      // Use /download (original file, no transcoding) so size matches song.size
-      final url = subsonicService.getDownloadUrl(song.id);
+      final url = isTranscoded
+          ? subsonicService.getStreamUrl(song.id, maxBitRate: bitrate, format: 'mp3')
+          : subsonicService.getDownloadUrl(song.id);
 
       final dio = Dio();
       await dio.download(
@@ -443,8 +546,7 @@ class OfflineService {
         },
       );
 
-      // Validate against stored expected size (or 64 KB floor if unknown)
-      if (!isSongDownloaded(song.id)) {
+      if (!_isFileValid(song.id, File(filePath))) {
         throw Exception('Downloaded file for ${song.id} failed size check');
       }
       final downloadedIds = getDownloadedSongIds();
@@ -452,17 +554,18 @@ class OfflineService {
         downloadedIds.add(song.id);
         await _prefs?.setStringList(_keyDownloadedSongs, downloadedIds);
       }
-      // Notify reactive listeners (SongTile badges, playlist checkmarks)
+
       downloadedSongIds.value = {...downloadedSongIds.value, song.id};
 
       try {
         if (song.coverArt != null) {
-          final coverUrl = subsonicService.getCoverArtUrl(song.coverArt, size: 600);
+          final coverUrl =
+              subsonicService.getCoverArtUrl(song.coverArt, size: 600);
           if (coverUrl.isNotEmpty) {
             final dioCover = Dio();
             final songCoverPath = _getCoverArtPath(song.id);
             await dioCover.download(coverUrl, songCoverPath);
-            // Also save indexed by coverArt ID so album/playlist views can find it offline
+
             final artIdPath = _getCoverArtByArtIdPath(song.coverArt!);
             if (!File(artIdPath).existsSync()) {
               await File(songCoverPath).copy(artIdPath);
@@ -519,12 +622,10 @@ class OfflineService {
     onComplete?.call();
   }
 
-  /// Get the number of parallel downloads to use
   int getParallelDownloadsCount() {
     return _prefs?.getInt(_keyParallelDownloads) ?? _defaultParallelDownloads;
   }
 
-  /// Set the number of parallel downloads (1 to _maxParallelDownloads)
   Future<void> setParallelDownloadsCount(int count) async {
     if (_prefs == null) await initialize();
     final clampedCount = count.clamp(1, _maxParallelDownloads);
@@ -538,6 +639,24 @@ class OfflineService {
 
   bool getKeepScreenOn() {
     return _prefs?.getBool(_keyKeepScreenOn) ?? true;
+  }
+
+  bool getAutoDownloadFavorites() {
+    return _prefs?.getBool(_keyAutoDownloadFavorites) ?? false;
+  }
+
+  Future<void> setAutoDownloadFavorites(bool value) async {
+    if (_prefs == null) await initialize();
+    await _prefs?.setBool(_keyAutoDownloadFavorites, value);
+  }
+
+  Future<void> autoDownloadIfEnabled(Song song, SubsonicService subsonicService, dynamic libraryProvider) async {
+    if (getAutoDownloadFavorites()) {
+      if (libraryProvider != null) {
+        libraryProvider.cacheSongLocally(song);
+      }
+      await downloadSong(song, subsonicService);
+    }
   }
 
   Future<void> startBackgroundDownload(
@@ -555,20 +674,12 @@ class OfflineService {
     final concurrentDownloads = parallelCount ?? getParallelDownloadsCount();
     final keepScreenOn = getKeepScreenOn();
 
-    // Enable wake lock to prevent the screen from turning off during download
-    if (keepScreenOn && !kIsWeb) {
-      try {
-        await WakelockPlus.enable();
-        debugPrint('Wake lock enabled for library download');
-      } catch (e) {
-        debugPrint('Failed to enable wake lock: $e');
-      }
+    if (keepScreenOn) {
+      await WakelockService().enable('offline_download');
     }
 
-    // Reset the per-batch log and seed it with queued entries
-    downloadLog.value = songs
-        .map((s) => DownloadLogEntry(s, DownloadStatus.queued))
-        .toList();
+    downloadLog.value =
+        songs.map((s) => DownloadLogEntry(s, DownloadStatus.queued)).toList();
 
     downloadState.value = DownloadState(
       isDownloading: true,
@@ -584,16 +695,13 @@ class OfflineService {
       final pendingSongs = songs.where((s) => !isSongDownloaded(s.id)).toList();
       int completedCount = songs.length - pendingSongs.length;
 
-      // Process songs in batches using parallel downloads
       for (int i = 0; i < pendingSongs.length; i += concurrentDownloads) {
         if (!_isBackgroundDownloadActive) {
           break;
         }
 
-        // Get the next batch of songs
         final batch = pendingSongs.skip(i).take(concurrentDownloads).toList();
 
-        // Download all songs in the batch concurrently
         final downloadFutures = batch.asMap().entries.map((entry) async {
           final batchIdx = entry.key;
           final song = entry.value;
@@ -605,7 +713,8 @@ class OfflineService {
           final success = await downloadSong(song, subsonicService);
           completedCount++;
 
-          _updateLogEntry(logIdx, success ? DownloadStatus.done : DownloadStatus.failed);
+          _updateLogEntry(
+              logIdx, success ? DownloadStatus.done : DownloadStatus.failed);
 
           final newDownloadedCount = getDownloadedCount();
           final newFailed = success
@@ -624,14 +733,12 @@ class OfflineService {
           return success;
         }).toList();
 
-        // Wait for all downloads in the batch to complete
         await Future.wait(downloadFutures);
       }
     } catch (e) {
       debugPrint('Error during background download: $e');
     }
 
-    // One automatic retry pass for any failed songs
     final toRetry = List<Song>.from(downloadState.value.failedSongs);
     if (toRetry.isNotEmpty && _isBackgroundDownloadActive) {
       debugPrint('Retrying ${toRetry.length} failed song(s)...');
@@ -646,14 +753,7 @@ class OfflineService {
       );
     }
 
-    if (!kIsWeb) {
-      try {
-        await WakelockPlus.disable();
-        debugPrint('Wake lock disabled after download');
-      } catch (e) {
-        debugPrint('Failed to disable wake lock: $e');
-      }
-    }
+    await WakelockService().disable('offline_download');
 
     _isBackgroundDownloadActive = false;
     downloadState.value = downloadState.value.copyWith(
@@ -680,25 +780,29 @@ class OfflineService {
 
   Future<void> cancelPlaylistDownload(String playlistId) async {
     _downloadQueue.removeWhere((e) => e.playlistId == playlistId);
-    // Only cancel the active background download when this specific playlist is
-    // the one currently running — not any other playlist that happens to be active.
+
     if (_isBackgroundDownloadActive && _activePlaylistId == playlistId) {
       cancelBackgroundDownload();
     }
     queuedPlaylistIds.value = queuedPlaylistIds.value.difference({playlistId});
-    downloadedPlaylistIds.value = downloadedPlaylistIds.value.difference({playlistId});
+    downloadedPlaylistIds.value =
+        downloadedPlaylistIds.value.difference({playlistId});
     _queuedPlaylistData.remove(playlistId);
-    await _prefs?.setStringList(_keyQueuedPlaylists, queuedPlaylistIds.value.toList());
-    await _prefs?.setStringList(_keyDownloadedPlaylists, downloadedPlaylistIds.value.toList());
-    await _prefs?.setString(_keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
+    await _prefs?.setStringList(
+        _keyQueuedPlaylists, queuedPlaylistIds.value.toList());
+    await _prefs?.setStringList(
+        _keyDownloadedPlaylists, downloadedPlaylistIds.value.toList());
+    await _prefs?.setString(
+        _keyQueuedPlaylistData, json.encode(_queuedPlaylistData));
+    if (_playlistTracks.remove(playlistId) != null) {
+      await _prefs?.setString(_keyPlaylistTracks, json.encode(_playlistTracks));
+    }
   }
 
   Future<void> deletePlaylistDownloads(List<Song> songs) async {
     for (final song in songs) {
       await deleteSong(song.id);
     }
-    // art_* files (indexed by coverArtId) are intentionally left behind — they
-    // may be shared by songs in other playlists. deleteAllDownloads clears them.
   }
 
   bool get isBackgroundDownloadActive => _isBackgroundDownloadActive;
@@ -752,8 +856,6 @@ class OfflineService {
   Future<void> deleteAllDownloads() async {
     if (_offlineDir == null) return;
 
-    // Stop any active download before wiping the index, otherwise the running
-    // download will write song IDs back into the cleared set.
     if (_isBackgroundDownloadActive) {
       cancelBackgroundDownload();
       _activePlaylistId = null;
@@ -775,8 +877,10 @@ class OfflineService {
       await _prefs?.remove(_keyQueuedPlaylists);
       await _prefs?.remove(_keyQueuedPlaylistData);
       await _prefs?.remove(_keyDownloadedPlaylists);
+      await _prefs?.remove(_keyPlaylistTracks);
       _expectedSizes = {};
       _queuedPlaylistData = {};
+      _playlistTracks = {};
       _downloadQueue.clear();
       queuedPlaylistIds.value = {};
       downloadedPlaylistIds.value = {};

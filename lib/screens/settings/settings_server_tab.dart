@@ -9,12 +9,15 @@ import 'package:musly/providers/player_provider.dart';
 import 'package:musly/providers/library_provider.dart';
 import 'package:musly/services/jukebox_service.dart';
 import 'package:musly/services/subsonic_service.dart';
+import 'package:musly/services/lidarr_service.dart';
+import 'package:musly/services/discovery_service.dart';
 import 'package:musly/theme/app_theme.dart';
 import 'package:musly/utils/navigation_helper.dart';
 import 'package:musly/screens/media/jukebox_screen.dart';
 import 'package:musly/screens/auth/add_server_screen.dart';
 import 'package:musly/widgets/settings/settings_section_card.dart';
-import 'package:musly/widgets/settings/settings_icon_badge.dart';
+import 'package:musly/widgets/settings/settings_switch_tile.dart';
+import 'package:musly/widgets/settings/settings_list_tile.dart';
 import 'package:musly/widgets/modals/server_switcher_sheet.dart';
 import 'package:musly/utils/context_extensions.dart';
 
@@ -26,6 +29,21 @@ class SettingsServerTab extends StatefulWidget {
 }
 
 class _SettingsServerTabState extends State<SettingsServerTab> {
+  final LidarrService _lidarr = LidarrService();
+  final DiscoveryService _discovery = DiscoveryService();
+  bool _isTestingLidarr = false;
+  String? _lidarrTestStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _lidarr.initialize().then((_) {
+      if (mounted) setState(() {});
+    });
+    _discovery.initialize().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,19 +51,15 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
     final authProvider = Provider.of<AuthProvider>(context);
     final currentConfig = authProvider.config;
 
-    final isYoutube =
-        currentConfig?.isYoutube == true ||
+    final isYoutube = currentConfig?.isYoutube == true ||
         Provider.of<SubsonicService>(context, listen: false).isYoutube;
 
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
         _buildActiveServerCard(context, authProvider, currentConfig, isYoutube),
-
         const SizedBox(height: 24),
-
         _buildSavedServersSection(context, authProvider, currentConfig),
-
         if (!isYoutube) ...[
           const SizedBox(height: 24),
           SettingsSectionCard(
@@ -53,15 +67,17 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
             children: [_buildMusicFoldersButton()],
           ),
         ],
-
-        if (currentConfig != null && !isYoutube && !currentConfig.isJellyfin) ...[
+        if (currentConfig != null &&
+            !isYoutube &&
+            !currentConfig.isJellyfin) ...[
           const SizedBox(height: 24),
           SettingsSectionCard(
             title: l10n.sectionJukebox,
             children: [_buildJukeboxSection()],
           ),
         ],
-
+        const SizedBox(height: 24),
+        _buildLidarrAndDiscoverySection(context, l10n),
         const SizedBox(height: 24),
         SettingsSectionCard(
           title: l10n.sectionAccount,
@@ -70,6 +86,178 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
         const SizedBox(height: 40),
       ],
     );
+  }
+
+  Widget _buildLidarrAndDiscoverySection(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) {
+    return SettingsSectionCard(
+      title: l10n.lidarrDiscoverySection,
+      children: [
+        SettingsSwitchTile(
+          title: l10n.discoverSimilar,
+          subtitle: l10n.discoverSimilarSubtitle,
+          value: _discovery.isEnabled,
+          onChanged: (val) async {
+            await _discovery.setEnabled(val);
+            setState(() {});
+          },
+        ),
+        const Divider(height: 1),
+        SettingsSwitchTile(
+          title: l10n.enableLidarr,
+          subtitle: l10n.lidarrSubtitle,
+          value: _lidarr.isEnabled,
+          onChanged: (val) async {
+            await _lidarr.setEnabled(val);
+            setState(() {});
+          },
+        ),
+        if (_lidarr.isEnabled) ...[
+          const Divider(height: 1),
+          SettingsListTile(
+            gradientColors: const [Color(0xFF007AFF), Color(0xFF5856D6)],
+            icon: Icons.link_rounded,
+            title: l10n.lidarrHost,
+            subtitle: _lidarr.host.isNotEmpty ? _lidarr.host : 'Not set',
+            trailing: const Icon(Icons.edit_rounded, size: 18),
+            onTap: () => _showHostDialog(context, l10n),
+          ),
+          const Divider(height: 1),
+          SettingsListTile(
+            gradientColors: const [Color(0xFFFF9500), Color(0xFFFF5E3A)],
+            icon: Icons.vpn_key_rounded,
+            title: l10n.lidarrApiKey,
+            subtitle: _lidarr.apiKey.isNotEmpty
+                ? '••••••••${_lidarr.apiKey.length > 4 ? _lidarr.apiKey.substring(_lidarr.apiKey.length - 4) : ""}'
+                : 'Not set',
+            trailing: const Icon(Icons.edit_rounded, size: 18),
+            onTap: () => _showApiKeyDialog(context, l10n),
+          ),
+          const Divider(height: 1),
+          SettingsListTile(
+            gradientColors: _lidarrTestStatus != null &&
+                    _lidarrTestStatus!.startsWith('OK')
+                ? const [Color(0xFF30D158), Color(0xFF34C759)]
+                : const [Color(0xFF007AFF), Color(0xFF5856D6)],
+            icon: _isTestingLidarr
+                ? Icons.hourglass_top_rounded
+                : (_lidarrTestStatus != null &&
+                        _lidarrTestStatus!.startsWith('OK')
+                    ? Icons.check_circle_rounded
+                    : Icons.network_check_rounded),
+            title: l10n.testConnection,
+            subtitle: _isTestingLidarr
+                ? l10n.testingConnection
+                : (_lidarrTestStatus ?? 'Check Lidarr server accessibility'),
+            trailing: _isTestingLidarr
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right_rounded, size: 20),
+            onTap: _isTestingLidarr ? null : () => _testLidarrConnection(l10n),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _testLidarrConnection(AppLocalizations l10n) async {
+    setState(() {
+      _isTestingLidarr = true;
+      _lidarrTestStatus = null;
+    });
+
+    final res = await _lidarr.testConnection();
+    if (mounted) {
+      setState(() {
+        _isTestingLidarr = false;
+        if (res['success'] == true) {
+          _lidarrTestStatus =
+              l10n.connectionSuccess(res["version"]?.toString() ?? "1.0");
+        } else {
+          _lidarrTestStatus = '${l10n.connectionFailed}: ${res["error"]}';
+        }
+      });
+    }
+  }
+
+  Future<void> _showHostDialog(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) async {
+    final controller = TextEditingController(text: _lidarr.host);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.lidarrHost),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            hintText: 'http://192.168.1.50:8686',
+          ),
+          keyboardType: TextInputType.url,
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(l10n.save),
+          ),
+        ],
+      ),
+    );
+
+    if (result != null) {
+      await _lidarr.setHost(result);
+      setState(() {
+        _lidarrTestStatus = null;
+      });
+    }
+  }
+
+  Future<void> _showApiKeyDialog(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) async {
+    final controller = TextEditingController(text: _lidarr.apiKey);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.lidarrApiKey),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            hintText: 'Enter Lidarr API Key',
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(l10n.save),
+          ),
+        ],
+      ),
+    );
+
+    if (result != null) {
+      await _lidarr.setApiKey(result);
+      setState(() {
+        _lidarrTestStatus = null;
+      });
+    }
   }
 
   Widget _buildActiveServerCard(
@@ -81,14 +269,27 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
     final isDark = context.isDark;
 
     final (IconData icon, List<Color> gradient, String serviceLabel) = isYoutube
-        ? (CupertinoIcons.play_rectangle_fill, const [Color(0xFFFF3B30), Color(0xFFFF453A)], 'Web Stream')
+        ? (
+            CupertinoIcons.play_rectangle_fill,
+            const [Color(0xFFFF3B30), Color(0xFFFF453A)],
+            'Web Stream'
+          )
         : config?.isJellyfin == true
-            ? (CupertinoIcons.tv_fill, const [Color(0xFF00A4DC), Color(0xFF0077A3)], 'Jellyfin')
-            : (CupertinoIcons.music_note_2, const [Color(0xFF6366F1), Color(0xFF8B5CF6)], config?.serverType ?? 'Navidrome / Subsonic');
+            ? (
+                CupertinoIcons.tv_fill,
+                const [Color(0xFF00A4DC), Color(0xFF0077A3)],
+                'Jellyfin'
+              )
+            : (
+                CupertinoIcons.music_note_2,
+                const [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                config?.serverType ?? 'Navidrome / Subsonic'
+              );
 
     final l10n = AppLocalizations.of(context)!;
     final serverName = config?.displayServerName ?? serviceLabel;
-    final displayUrl = config?.displayUrl ?? (isYoutube ? 'Web Stream' : l10n.serverStatusNotConnected);
+    final displayUrl = config?.displayUrl ??
+        (isYoutube ? 'Web Stream' : l10n.serverStatusNotConnected);
 
     final isConnected = authProvider.state == AuthState.authenticated;
     final isAuthenticating = authProvider.state == AuthState.authenticating;
@@ -129,7 +330,6 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                   child: Icon(icon, color: Colors.white, size: 24),
                 ),
                 const SizedBox(width: 14),
-
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -149,9 +349,12 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                           ),
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: (isConnected ? const Color(0xFF34C759) : Colors.orange)
+                              color: (isConnected
+                                      ? const Color(0xFF34C759)
+                                      : Colors.orange)
                                   .withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(6),
                             ),
@@ -161,7 +364,9 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                                 Icon(
                                   CupertinoIcons.circle_fill,
                                   size: 6,
-                                  color: isConnected ? const Color(0xFF34C759) : Colors.orange,
+                                  color: isConnected
+                                      ? const Color(0xFF34C759)
+                                      : Colors.orange,
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
@@ -173,7 +378,9 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                                   style: TextStyle(
                                     fontSize: 9,
                                     fontWeight: FontWeight.bold,
-                                    color: isConnected ? const Color(0xFF34C759) : Colors.orange,
+                                    color: isConnected
+                                        ? const Color(0xFF34C759)
+                                        : Colors.orange,
                                     letterSpacing: 0.3,
                                   ),
                                 ),
@@ -190,7 +397,9 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                               displayUrl,
                               style: TextStyle(
                                 fontSize: 13,
-                                color: isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
+                                color: isDark
+                                    ? AppTheme.darkSecondaryText
+                                    : AppTheme.lightSecondaryText,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -201,29 +410,32 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                     ],
                   ),
                 ),
-
                 const SizedBox(width: 8),
-
                 FilledButton.tonalIcon(
                   onPressed: () => ServerSwitcherSheet.show(context),
                   icon: const Icon(CupertinoIcons.arrow_2_squarepath, size: 14),
                   label: Text(l10n.switchServerButton),
                   style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
               ],
             ),
           ),
-
           if (!isYoutube && config != null) ...[
-            Divider(height: 1, color: isDark ? AppTheme.darkDivider : AppTheme.lightDivider),
+            Divider(
+                height: 1,
+                color: isDark ? AppTheme.darkDivider : AppTheme.lightDivider),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: Row(
                 children: [
-                  Icon(CupertinoIcons.person_fill, size: 14, color: isDark ? Colors.white54 : Colors.black45),
+                  Icon(CupertinoIcons.person_fill,
+                      size: 14,
+                      color: isDark ? Colors.white54 : Colors.black45),
                   const SizedBox(width: 6),
                   Text(
                     config.username,
@@ -235,7 +447,9 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                   ),
                   if (config.lanUrl != null && config.lanUrl!.isNotEmpty) ...[
                     const Spacer(),
-                    Icon(CupertinoIcons.wifi, size: 14, color: isDark ? Colors.white54 : Colors.black45),
+                    Icon(CupertinoIcons.wifi,
+                        size: 14,
+                        color: isDark ? Colors.white54 : Colors.black45),
                     const SizedBox(width: 4),
                     Text(
                       'LAN: ${config.lanUrl}',
@@ -245,9 +459,12 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                       ),
                     ),
                   ],
-                  if (config.serverVersion != null && config.serverVersion!.isNotEmpty) ...[
+                  if (config.serverVersion != null &&
+                      config.serverVersion!.isNotEmpty) ...[
                     const Spacer(),
-                    Icon(CupertinoIcons.info_circle, size: 14, color: isDark ? Colors.white54 : Colors.black45),
+                    Icon(CupertinoIcons.info_circle,
+                        size: 14,
+                        color: isDark ? Colors.white54 : Colors.black45),
                     const SizedBox(width: 6),
                     Text(
                       'v${config.serverVersion}',
@@ -281,7 +498,8 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
         if (currentConfig != null &&
             !profiles.any((p) =>
                 (p.isYoutube && currentConfig.isYoutube) ||
-                (p.serverUrl == currentConfig.serverUrl && p.username == currentConfig.username))) {
+                (p.serverUrl == currentConfig.serverUrl &&
+                    p.username == currentConfig.username))) {
           profiles = [currentConfig, ...profiles];
         }
 
@@ -293,22 +511,28 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    l10n.savedServersSection,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isDark
-                          ? AppTheme.darkSecondaryText
-                          : AppTheme.lightSecondaryText,
-                      letterSpacing: 0.5,
+                  Expanded(
+                    child: Text(
+                      l10n.savedServersSection,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? AppTheme.darkSecondaryText
+                            : AppTheme.lightSecondaryText,
+                        letterSpacing: 0.5,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  const SizedBox(width: 8),
                   InkWell(
                     onTap: () => ServerSwitcherSheet.show(context),
                     borderRadius: BorderRadius.circular(6),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
                       child: Text(
                         l10n.manage,
                         style: TextStyle(
@@ -322,35 +546,52 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                 ],
               ),
             ),
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Material(
                 color: isDark ? AppTheme.darkSurface : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: isDark
+                        ? Colors.white10
+                        : Colors.black.withValues(alpha: 0.05),
+                  ),
                 ),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Column(
-                  children: [
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Column(
+                    children: [
                     ...profiles.map((profile) {
-                      final isActive = (profile.isYoutube && currentConfig?.isYoutube == true) ||
+                      final isActive = (profile.isYoutube &&
+                              currentConfig?.isYoutube == true) ||
                           (currentConfig?.serverUrl == profile.serverUrl &&
                               currentConfig?.username == profile.username);
 
-                      final (IconData pIcon, List<Color> pGradient) = profile.isYoutube
-                          ? (CupertinoIcons.play_rectangle_fill, const [Color(0xFFFF3B30), Color(0xFFFF453A)])
+                      final (
+                        IconData pIcon,
+                        List<Color> pGradient
+                      ) = profile.isYoutube
+                          ? (
+                              CupertinoIcons.play_rectangle_fill,
+                              const [Color(0xFFFF3B30), Color(0xFFFF453A)]
+                            )
                           : profile.isJellyfin
-                              ? (CupertinoIcons.tv_fill, const [Color(0xFF00A4DC), Color(0xFF0077A3)])
-                              : (CupertinoIcons.music_note_2, const [Color(0xFF6366F1), Color(0xFF8B5CF6)]);
+                              ? (
+                                  CupertinoIcons.tv_fill,
+                                  const [Color(0xFF00A4DC), Color(0xFF0077A3)]
+                                )
+                              : (
+                                  CupertinoIcons.music_note_2,
+                                  const [Color(0xFF6366F1), Color(0xFF8B5CF6)]
+                                );
 
                       return Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           ListTile(
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 2),
                             leading: Container(
                               width: 34,
                               height: 34,
@@ -364,21 +605,27 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                               profile.displayServerName,
                               style: TextStyle(
                                 fontSize: 15,
-                                fontWeight: isActive ? FontWeight.bold : FontWeight.w500,
+                                fontWeight: isActive
+                                    ? FontWeight.bold
+                                    : FontWeight.w500,
                               ),
                             ),
                             subtitle: Text(
                               profile.displayUrl,
                               style: TextStyle(
                                 fontSize: 12,
-                                color: isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
+                                color: isDark
+                                    ? AppTheme.darkSecondaryText
+                                    : AppTheme.lightSecondaryText,
                               ),
                             ),
                             trailing: isActive
                                 ? Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF34C759).withValues(alpha: 0.15),
+                                      color: const Color(0xFF34C759)
+                                          .withValues(alpha: 0.15),
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Text(
@@ -393,26 +640,41 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                                 : Icon(
                                     CupertinoIcons.arrow_2_squarepath,
                                     size: 16,
-                                    color: isDark ? Colors.white38 : Colors.black38,
+                                    color: isDark
+                                        ? Colors.white38
+                                        : Colors.black38,
                                   ),
                             onTap: isActive
                                 ? null
                                 : () async {
-                                    final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
-                                    final libraryProvider = Provider.of<LibraryProvider>(context, listen: false);
+                                    final playerProvider =
+                                        Provider.of<PlayerProvider>(context,
+                                            listen: false);
+                                    final libraryProvider =
+                                        Provider.of<LibraryProvider>(context,
+                                            listen: false);
                                     await playerProvider.stop();
                                     await authProvider.switchProfile(profile);
                                     await libraryProvider.refresh();
                                   },
                           ),
                           if (profile != profiles.last)
-                            Divider(height: 1, color: isDark ? AppTheme.darkDivider : AppTheme.lightDivider),
+                            Divider(
+                                height: 1,
+                                color: isDark
+                                    ? AppTheme.darkDivider
+                                    : AppTheme.lightDivider),
                         ],
                       );
                     }),
-                    Divider(height: 1, color: isDark ? AppTheme.darkDivider : AppTheme.lightDivider),
+                    Divider(
+                        height: 1,
+                        color: isDark
+                            ? AppTheme.darkDivider
+                            : AppTheme.lightDivider),
                     ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 2),
                       leading: Icon(
                         CupertinoIcons.plus_circle_fill,
                         color: Theme.of(context).colorScheme.primary,
@@ -426,12 +688,15 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
                           fontSize: 14,
                         ),
                       ),
-                      trailing: const Icon(CupertinoIcons.chevron_right, size: 14),
-                      onTap: () => NavigationHelper.push(context, const AddServerScreen()),
+                      trailing:
+                          const Icon(CupertinoIcons.chevron_right, size: 14),
+                      onTap: () => NavigationHelper.push(
+                          context, const AddServerScreen()),
                     ),
                   ],
                 ),
               ),
+            ),
             ),
           ],
         );
@@ -440,23 +705,10 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
   }
 
   Widget _buildMusicFoldersButton() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF5856D6), Color(0xFF7B68EE)],
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(CupertinoIcons.folder, color: Colors.white, size: 18),
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.musicFolders,
-        style: const TextStyle(fontSize: 16),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
+      icon: CupertinoIcons.folder,
+      title: AppLocalizations.of(context)!.musicFolders,
       trailing: Icon(
         CupertinoIcons.chevron_right,
         size: 16,
@@ -500,27 +752,12 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
       builder: (context, jukebox, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 4,
-            ),
-            secondary: SettingsIconBadge(
-              gradientColors: const [Color(0xFFFF9500), Color(0xFFFF6000)],
-              icon: CupertinoIcons.speaker_2,
-            ),
-            title: Text(l10n.jukeboxMode, style: const TextStyle(fontSize: 16)),
-            subtitle: Text(
-              l10n.jukeboxModeSubtitle,
-              style: TextStyle(
-                fontSize: 13,
-                color: context.isDark
-                    ? AppTheme.darkSecondaryText
-                    : AppTheme.lightSecondaryText,
-              ),
-            ),
+          SettingsSwitchTile(
+            gradientColors: const [Color(0xFFFF9500), Color(0xFFFF6000)],
+            icon: CupertinoIcons.speaker_2,
+            title: l10n.jukeboxMode,
+            subtitle: l10n.jukeboxModeSubtitle,
             value: jukebox.enabled,
-            activeThumbColor: Theme.of(context).colorScheme.primary,
             onChanged: (v) => jukebox.setEnabled(v),
           ),
           if (jukebox.enabled) ...[
@@ -528,7 +765,9 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
               padding: const EdgeInsets.only(left: 56),
               child: Container(
                 height: 0.5,
-                color: context.isDark ? AppTheme.darkDivider : AppTheme.lightDivider,
+                color: context.isDark
+                    ? AppTheme.darkDivider
+                    : AppTheme.lightDivider,
               ),
             ),
             ListTile(
@@ -558,18 +797,14 @@ class _SettingsServerTabState extends State<SettingsServerTab> {
   }
 
   Widget _buildLogoutButton() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFFFF3B30), Color(0xFFFF453A)],
-        icon: CupertinoIcons.square_arrow_right,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.logout,
-        style: const TextStyle(fontSize: 16, color: Color(0xFFFF3B30)),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFFFF3B30), Color(0xFFFF453A)],
+      icon: CupertinoIcons.square_arrow_right,
+      title: AppLocalizations.of(context)!.logout,
+      titleColor: const Color(0xFFFF3B30),
       onTap: () {
-        final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
+        final playerProvider =
+            Provider.of<PlayerProvider>(context, listen: false);
         final authProvider = Provider.of<AuthProvider>(context, listen: false);
         showDialog(
           context: context,
@@ -626,25 +861,23 @@ class _MusicFoldersDialogState extends State<_MusicFoldersDialog> {
   }
 
   bool _isFolderEnabled(MusicFolder folder) {
-    
     return _selected.isEmpty || _selected.contains(folder.id);
   }
 
   void _toggle(MusicFolder folder) {
     setState(() {
       if (_selected.isEmpty) {
-        
         _selected = widget.folders
             .map((f) => f.id)
             .where((id) => id != folder.id)
             .toSet();
       } else if (_selected.contains(folder.id)) {
         _selected.remove(folder.id);
-        
+
         if (_selected.isEmpty) _selected = {};
       } else {
         _selected.add(folder.id);
-        
+
         if (_selected.length == widget.folders.length) _selected = {};
       }
     });

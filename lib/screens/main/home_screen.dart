@@ -9,6 +9,8 @@ import 'package:musly/providers/auth_provider.dart';
 import 'package:musly/services/subsonic_service.dart';
 import 'package:musly/services/recommendation_service.dart';
 import 'package:musly/services/offline_service.dart';
+import 'package:musly/services/favorite_playlists_service.dart';
+import 'package:musly/services/player_ui_settings_service.dart';
 import 'package:musly/theme/app_theme.dart';
 import 'package:musly/utils/navigation_helper.dart';
 import 'package:musly/widgets/widgets.dart';
@@ -35,18 +37,23 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Song> _cachedListenAgain = const [];
   List<Song> _cachedTopHits = const [];
   String _lastRandomKey = '';
-  String _selectedCategory = 'All'; // 'All' | 'Music' | 'MadeForYou' | 'Playlists'
+  String _selectedCategory = 'All';
 
   String _getGreeting() {
     final hour = DateTime.now().hour;
-    if (hour < 12) return AppLocalizations.of(context)?.goodMorning ?? 'Good morning';
-    if (hour < 17) return AppLocalizations.of(context)?.goodAfternoon ?? 'Good afternoon';
+    if (hour < 12) {
+      return AppLocalizations.of(context)?.goodMorning ?? 'Good morning';
+    }
+    if (hour < 17) {
+      return AppLocalizations.of(context)?.goodAfternoon ?? 'Good afternoon';
+    }
     return AppLocalizations.of(context)?.goodEvening ?? 'Good evening';
   }
 
   String _computeRandomKey(List<Song> songs, RecommendationService rec) {
     if (songs.isEmpty) return '';
-    final lastPlayed = rec.recentlyPlayed.isNotEmpty ? rec.recentlyPlayed.first : '';
+    final lastPlayed =
+        rec.recentlyPlayed.isNotEmpty ? rec.recentlyPlayed.first : '';
     return '${songs.length}_${songs.first.id}_${songs.last.id}_${rec.profiles.length}_${rec.recentlyPlayed.length}_$lastPlayed';
   }
 
@@ -67,10 +74,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _openArtist(BuildContext context, String artistId) {
+  void _openArtist(BuildContext context, String artistId, [String? artistName]) {
     NavigationHelper.push(
       context,
-      ArtistScreen(artistId: artistId),
+      ArtistScreen(artistId: artistId, artistName: artistName),
     );
   }
 
@@ -83,22 +90,26 @@ class _HomeScreenState extends State<HomeScreen> {
     final subsonicService = Provider.of<SubsonicService>(context);
 
     return Scaffold(
-      backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+      backgroundColor:
+          isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: RefreshIndicator(
-        color: const Color(0xFF1DB954),
+        color: Theme.of(context).colorScheme.primary,
         onRefresh: () async {
-          final libraryProvider = Provider.of<LibraryProvider>(context, listen: false);
+          final libraryProvider =
+              Provider.of<LibraryProvider>(context, listen: false);
           await libraryProvider.refresh();
         },
         child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+          physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics()),
           slivers: [
             SliverAppBar(
               automaticallyImplyLeading: false,
               pinned: true,
               floating: true,
               expandedHeight: 110,
-              backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+              backgroundColor:
+                  isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
               elevation: 0,
               flexibleSpace: FlexibleSpaceBar(
                 titlePadding: EdgeInsets.only(left: hPad, bottom: 48),
@@ -125,7 +136,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     size: 22,
                   ),
                   tooltip: AppLocalizations.of(context)!.history,
-                  onPressed: () => NavigationHelper.push(context, const HistoryScreen()),
+                  onPressed: () =>
+                      NavigationHelper.push(context, const HistoryScreen()),
                 ),
                 IconButton(
                   icon: Icon(
@@ -134,7 +146,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     size: 22,
                   ),
                   tooltip: AppLocalizations.of(context)!.settings,
-                  onPressed: () => NavigationHelper.push(context, const SettingsScreen()),
+                  onPressed: () =>
+                      NavigationHelper.push(context, const SettingsScreen()),
                 ),
                 if (isDesktop) const SizedBox(width: 12),
               ],
@@ -153,7 +166,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(width: 8),
                         _buildCategoryChip('Music', 'Music', isDark),
                         const SizedBox(width: 8),
-                        _buildCategoryChip('MadeForYou', 'Made For You', isDark),
+                        _buildCategoryChip(
+                            'MadeForYou', 'Made For You', isDark),
                         const SizedBox(width: 8),
                         _buildCategoryChip('Playlists', 'Playlists', isDark),
                       ],
@@ -162,26 +176,30 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-
-            // Main Feed Content
             SliverToBoxAdapter(
               child: Consumer2<LibraryProvider, RecommendationService>(
                 builder: (context, libraryProvider, recommendationService, _) {
-                  if (libraryProvider.isLoading && !libraryProvider.isInitialized) {
+                  if (libraryProvider.isLoading &&
+                      !libraryProvider.isInitialized) {
                     return _buildLoadingState(isDesktop, hPad);
                   }
 
                   final allSongs = libraryProvider.cachedAllSongs.isNotEmpty
                       ? libraryProvider.cachedAllSongs
                       : libraryProvider.randomSongs;
-                  final key = _computeRandomKey(allSongs, recommendationService);
+                  final key =
+                      _computeRandomKey(allSongs, recommendationService);
 
                   if (recommendationService.enabled && key.isNotEmpty) {
                     if (key != _lastRandomKey) {
-                      _cachedMixes = recommendationService.generateMixes(allSongs);
-                      _cachedPersonalized = recommendationService.getPersonalizedFeed(allSongs, limit: 12);
-                      _cachedListenAgain = recommendationService.getListenAgain(allSongs, limit: 10);
-                      _cachedTopHits = recommendationService.getTopHits(allSongs, limit: 10);
+                      _cachedMixes =
+                          recommendationService.generateMixes(allSongs);
+                      _cachedPersonalized = recommendationService
+                          .getPersonalizedFeed(allSongs, limit: 12);
+                      _cachedListenAgain = recommendationService
+                          .getListenAgain(allSongs, limit: 10);
+                      _cachedTopHits =
+                          recommendationService.getTopHits(allSongs, limit: 10);
                       _lastRandomKey = key;
                     }
                   } else {
@@ -200,11 +218,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   var playlists = libraryProvider.playlists;
                   var artists = libraryProvider.artists;
 
-                  // In YT Stream mode, if artists are empty, use top recommended artists from taste profiles
                   if (artists.isEmpty && recommendationService.enabled) {
-                    final topNames = recommendationService.getRecommendedArtists(limit: 10);
+                    final topNames =
+                        recommendationService.getRecommendedArtists(limit: 10);
                     if (topNames.isNotEmpty) {
-                      artists = topNames.map((name) => Artist(id: 'yt-$name', name: name)).toList();
+                      artists = topNames
+                          .map((name) => Artist(id: 'yt-$name', name: name))
+                          .toList();
                     }
                   }
 
@@ -212,29 +232,46 @@ class _HomeScreenState extends State<HomeScreen> {
                   final offlineService = OfflineService();
 
                   if (isOffline) {
-                    final downloadedIds = offlineService.getDownloadedSongIds().toSet();
-                    final downloadedPlaylistIds = offlineService.downloadedPlaylistIds.value.toSet();
+                    final downloadedIds =
+                        offlineService.getDownloadedSongIds().toSet();
+                    final downloadedPlaylistIds =
+                        offlineService.downloadedPlaylistIds.value.toSet();
                     final allSongs = libraryProvider.cachedAllSongs;
                     final Set<String> downloadedAlbumIds = {};
                     for (final song in allSongs) {
-                      if (downloadedIds.contains(song.id) && song.albumId != null) {
+                      if (downloadedIds.contains(song.id) &&
+                          song.albumId != null) {
                         downloadedAlbumIds.add(song.albumId!);
                       }
                     }
 
-                    recentAlbums = recentAlbums.where((a) => downloadedAlbumIds.contains(a.id)).toList();
-                    playlists = playlists.where((p) => downloadedPlaylistIds.contains(p.id)).toList();
+                    recentAlbums = recentAlbums
+                        .where((a) => downloadedAlbumIds.contains(a.id))
+                        .toList();
+                    playlists = playlists
+                        .where((p) => downloadedPlaylistIds.contains(p.id))
+                        .toList();
 
                     final Map<String, List<Song>> offlineMixes = {};
                     for (final entry in mixes.entries) {
-                      final filtered = entry.value.where((s) => downloadedIds.contains(s.id)).toList();
-                      if (filtered.isNotEmpty) offlineMixes[entry.key] = filtered;
+                      final filtered = entry.value
+                          .where((s) => downloadedIds.contains(s.id))
+                          .toList();
+                      if (filtered.isNotEmpty) {
+                        offlineMixes[entry.key] = filtered;
+                      }
                     }
                     mixes = offlineMixes;
 
-                    personalizedFeed = personalizedFeed.where((s) => downloadedIds.contains(s.id)).toList();
-                    listenAgain = listenAgain.where((s) => downloadedIds.contains(s.id)).toList();
-                    topHits = topHits.where((s) => downloadedIds.contains(s.id)).toList();
+                    personalizedFeed = personalizedFeed
+                        .where((s) => downloadedIds.contains(s.id))
+                        .toList();
+                    listenAgain = listenAgain
+                        .where((s) => downloadedIds.contains(s.id))
+                        .toList();
+                    topHits = topHits
+                        .where((s) => downloadedIds.contains(s.id))
+                        .toList();
                   }
 
                   return Padding(
@@ -242,14 +279,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Seasonal Wrapped Banner (Late Nov to Mid Jan, Mobile only)
                         if (!isDesktop && WrappedService.isWrappedSeason()) ...[
                           _buildWrappedBanner(context, hPad, isDesktop),
                           const SizedBox(height: 12),
                         ],
-
-                        // Quick Access Top Grid
-                        if (_selectedCategory == 'All' || _selectedCategory == 'Music') ...[
+                        if (_selectedCategory == 'All' ||
+                            _selectedCategory == 'Music') ...[
                           const SizedBox(height: 8),
                           _buildSpotifyTopGrid(
                             context,
@@ -262,9 +297,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 24),
                         ],
-
-                        // 2. "Jump Back In" / Recently Played Carousel
-                        if ((_selectedCategory == 'All' || _selectedCategory == 'Music') &&
+                        if (_selectedCategory == 'All' ||
+                            _selectedCategory == 'Playlists')
+                          _buildFavoritePlaylistRows(
+                            context,
+                            playlists: playlists,
+                            isDesktop: isDesktop,
+                            hPad: hPad,
+                          ),
+                        if ((_selectedCategory == 'All' ||
+                                _selectedCategory == 'Music') &&
                             recentAlbums.isNotEmpty) ...[
                           HorizontalScrollSection(
                             title: 'Jump back in',
@@ -277,15 +319,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                 coverArt: album.coverArt,
                                 size: isDesktop ? 180 : 155,
                                 onTap: () => _openAlbum(context, album.id),
-                                onPlayPressed: () => _playAlbum(context, album.id),
+                                onPlayPressed: () =>
+                                    _playAlbum(context, album.id),
                               );
                             }).toList(),
                           ),
                           const SizedBox(height: 28),
                         ],
-
-                        // 3. Made For You / Personalized Feed (Deeply learned tastes)
-                        if ((_selectedCategory == 'All' || _selectedCategory == 'MadeForYou') &&
+                        if ((_selectedCategory == 'All' ||
+                                _selectedCategory == 'MadeForYou') &&
                             recommendationService.enabled &&
                             personalizedFeed.isNotEmpty) ...[
                           _buildMixSection(
@@ -298,9 +340,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 28),
                         ],
-
-                        // 4. "Ascolta di nuovo" / Listen Again
-                        if ((_selectedCategory == 'All' || _selectedCategory == 'Music') &&
+                        if ((_selectedCategory == 'All' ||
+                                _selectedCategory == 'Music') &&
                             listenAgain.isNotEmpty) ...[
                           _buildMixSection(
                             context: context,
@@ -312,9 +353,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 28),
                         ],
-
-                        // 5. "I tuoi brani preferiti" / Top Hits
-                        if ((_selectedCategory == 'All' || _selectedCategory == 'MadeForYou') &&
+                        if ((_selectedCategory == 'All' ||
+                                _selectedCategory == 'MadeForYou') &&
                             topHits.isNotEmpty) ...[
                           _buildMixSection(
                             context: context,
@@ -326,29 +366,33 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 28),
                         ],
-
-                        // 6. Playlists Section
-                        if ((_selectedCategory == 'All' || _selectedCategory == 'Playlists') &&
+                        if ((_selectedCategory == 'All' ||
+                                _selectedCategory == 'Playlists') &&
                             playlists.isNotEmpty) ...[
                           HorizontalScrollSection(
                             title: 'Your Playlists',
                             padding: EdgeInsets.symmetric(horizontal: hPad),
                             cardSize: isDesktop ? 180 : 155,
                             children: playlists.take(12).map((playlist) {
+                              final cardSize = isDesktop ? 180.0 : 155.0;
                               return MediaCard(
                                 title: playlist.name,
                                 subtitle: 'Playlist • Musly',
                                 coverArt: playlist.coverArt,
-                                size: isDesktop ? 180 : 155,
+                                artwork: PlaylistArtwork(
+                                  playlist: playlist,
+                                  size: cardSize - 24,
+                                  borderRadius: 4,
+                                ),
+                                size: cardSize,
                                 onTap: () => _openPlaylist(context, playlist),
                               );
                             }).toList(),
                           ),
                           const SizedBox(height: 28),
                         ],
-
-                        // 7. Favorite Mixes
-                        if (_selectedCategory == 'All' || _selectedCategory == 'MadeForYou') ...[
+                        if (_selectedCategory == 'All' ||
+                            _selectedCategory == 'MadeForYou') ...[
                           for (final entry in mixes.entries.take(4))
                             Padding(
                               padding: const EdgeInsets.only(bottom: 28),
@@ -362,9 +406,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             ),
                         ],
-
-                        // 8. Artists You Love
-                        if ((_selectedCategory == 'All' || _selectedCategory == 'Music') &&
+                        if ((_selectedCategory == 'All' ||
+                                _selectedCategory == 'Music') &&
                             artists.isNotEmpty) ...[
                           HorizontalScrollSection(
                             title: 'Artists You Love',
@@ -373,14 +416,16 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: artists.take(10).map((artist) {
                               final coverArt = artist.coverArt ??
                                   artist.artistImageUrl ??
-                                  (artist.id.isNotEmpty ? 'ar-${artist.id}' : null);
+                                  (artist.id.isNotEmpty
+                                      ? 'ar-${artist.id}'
+                                      : null);
                               return MediaCard(
                                 title: artist.name,
                                 subtitle: 'Artist',
                                 coverArt: coverArt,
                                 isRound: true,
                                 size: isDesktop ? 160 : 140,
-                                onTap: () => _openArtist(context, artist.id),
+                                onTap: () => _openArtist(context, artist.id, artist.name),
                               );
                             }).toList(),
                           ),
@@ -400,6 +445,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildCategoryChip(String key, String label, bool isDark) {
     final isSelected = _selectedCategory == key;
+    final primary = Theme.of(context).colorScheme.primary;
+    final onPrimary =
+        ThemeData.estimateBrightnessForColor(primary) == Brightness.dark
+            ? Colors.white
+            : Colors.black;
+
     return GestureDetector(
       onTap: () => setState(() => _selectedCategory = key),
       child: AnimatedContainer(
@@ -407,7 +458,7 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
           color: isSelected
-              ? const Color(0xFF1DB954)
+              ? primary
               : (isDark ? const Color(0xFF2A2A2A) : const Color(0xFFE5E7EB)),
           borderRadius: BorderRadius.circular(20),
         ),
@@ -416,7 +467,9 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: isSelected ? Colors.black : (isDark ? Colors.white : Colors.black87),
+            color: isSelected
+                ? onPrimary
+                : (isDark ? Colors.white : Colors.black87),
           ),
         ),
       ),
@@ -446,7 +499,6 @@ class _HomeScreenState extends State<HomeScreen> {
             spacing: spacing,
             runSpacing: spacing,
             children: [
-              // Liked Songs
               SizedBox(
                 width: cardWidth,
                 child: QuickAccessTile(
@@ -460,14 +512,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     child: const Center(
-                      child: Icon(CupertinoIcons.heart_fill, color: Colors.white, size: 22),
+                      child: Icon(CupertinoIcons.heart_fill,
+                          color: Colors.white, size: 22),
                     ),
                   ),
-                  onTap: () => NavigationHelper.push(context, const FavoritesScreen()),
+                  onTap: () =>
+                      NavigationHelper.push(context, const FavoritesScreen()),
                 ),
               ),
-
-              // Recent Playlists
               ...playlists.take(2).map((playlist) {
                 return SizedBox(
                   width: cardWidth,
@@ -478,8 +530,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 );
               }),
-
-              // Recent Albums or Top Smart Mixes
               if (recentAlbums.isNotEmpty)
                 ...recentAlbums.take(cols == 4 ? 5 : 3).map((album) {
                   return SizedBox(
@@ -495,7 +545,8 @@ class _HomeScreenState extends State<HomeScreen> {
               else
                 ...mixes.entries.take(cols == 4 ? 5 : 3).map((entry) {
                   final songs = entry.value;
-                  final firstCover = songs.isNotEmpty ? songs.first.coverArt : null;
+                  final firstCover =
+                      songs.isNotEmpty ? songs.first.coverArt : null;
                   return SizedBox(
                     width: cardWidth,
                     child: QuickAccessTile(
@@ -548,19 +599,70 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _playSong(BuildContext context, Song song, List<Song> queue) async {
+  Widget _buildFavoritePlaylistRows(
+    BuildContext context, {
+    required List<Playlist> playlists,
+    required bool isDesktop,
+    required double hPad,
+  }) {
+    final enabledNotifier =
+        PlayerUiSettingsService().showFavoritePlaylistsOnHomeNotifier;
+    final favoritesService = FavoritePlaylistsService();
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([enabledNotifier, favoritesService]),
+      builder: (context, _) {
+        if (!enabledNotifier.value || !favoritesService.hasFavorites) {
+          return const SizedBox.shrink();
+        }
+
+        final favoriteIds = favoritesService.getFavoriteIds().toSet();
+        final favorites =
+            playlists.where((p) => favoriteIds.contains(p.id)).toList()
+              // Most recently updated playlists first.
+              ..sort((a, b) => _lastUpdate(b).compareTo(_lastUpdate(a)));
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final playlist in favorites)
+              _FavoritePlaylistRow(
+                key: ValueKey('favorite_playlist_${playlist.id}'),
+                playlist: playlist,
+                isDesktop: isDesktop,
+                hPad: hPad,
+                onOpen: () => _openPlaylist(context, playlist),
+                onPlaySong: (song, songs) => _playSong(context, song, songs),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  static final DateTime _epoch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static DateTime _lastUpdate(Playlist playlist) =>
+      playlist.changed ?? playlist.created ?? _epoch;
+
+  Future<void> _playSong(
+      BuildContext context, Song song, List<Song> queue) async {
     final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
     final idx = queue.indexOf(song);
-    await playerProvider.playSong(song, playlist: queue, startIndex: idx >= 0 ? idx : 0);
+    await playerProvider.playSong(song,
+        playlist: queue, startIndex: idx >= 0 ? idx : 0);
   }
 
   Future<void> _playAlbum(BuildContext context, String albumId) async {
     try {
-      final subsonicService = Provider.of<SubsonicService>(context, listen: false);
-      final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
+      final subsonicService =
+          Provider.of<SubsonicService>(context, listen: false);
+      final playerProvider =
+          Provider.of<PlayerProvider>(context, listen: false);
       final songs = await subsonicService.getAlbumSongs(albumId);
       if (songs.isNotEmpty) {
-        await playerProvider.playSong(songs.first, playlist: songs, startIndex: 0);
+        await playerProvider.playSong(songs.first,
+            playlist: songs, startIndex: 0);
       }
     } catch (e) {
       debugPrint('Error playing album: $e');
@@ -626,7 +728,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildWrappedBanner(BuildContext context, double hPad, bool isDesktop) {
+  Widget _buildWrappedBanner(
+      BuildContext context, double hPad, bool isDesktop) {
     final year = WrappedService.getWrappedYear();
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
@@ -663,7 +766,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: Colors.white.withValues(alpha: 0.2),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(CupertinoIcons.sparkles, color: Colors.white, size: 24),
+                  child: const Icon(CupertinoIcons.sparkles,
+                      color: Colors.white, size: 24),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -679,10 +783,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           letterSpacing: 1.1,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Your Year in Review is ready!',
-                        style: TextStyle(
+                      Text(
+                        AppLocalizations.of(context)?.yourYearInReviewIsReady ??
+                            'Your Year in Review is ready!',
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -691,11 +795,121 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
-                const Icon(CupertinoIcons.chevron_forward, color: Colors.white, size: 20),
+                const Icon(CupertinoIcons.chevron_forward,
+                    color: Colors.white, size: 20),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FavoritePlaylistRow extends StatefulWidget {
+  final Playlist playlist;
+  final bool isDesktop;
+  final double hPad;
+  final VoidCallback onOpen;
+  final void Function(Song song, List<Song> songs) onPlaySong;
+
+  const _FavoritePlaylistRow({
+    super.key,
+    required this.playlist,
+    required this.isDesktop,
+    required this.hPad,
+    required this.onOpen,
+    required this.onPlaySong,
+  });
+
+  @override
+  State<_FavoritePlaylistRow> createState() => _FavoritePlaylistRowState();
+}
+
+class _FavoritePlaylistRowState extends State<_FavoritePlaylistRow> {
+  /// Last successfully fetched version of each playlist, shared across rows
+  /// so a playlist is fetched once per app session and again only when the
+  /// server reports a newer `changed` timestamp.
+  static final Map<String, Playlist> _fetched = {};
+  static final Set<String> _inFlight = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshSongsIfStale();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FavoritePlaylistRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _refreshSongsIfStale();
+  }
+
+  void _refreshSongsIfStale() {
+    final playlist = widget.playlist;
+    final fetched = _fetched[playlist.id];
+    if (_inFlight.contains(playlist.id) ||
+        (fetched != null && fetched.changed == playlist.changed)) {
+      return;
+    }
+    _inFlight.add(playlist.id);
+
+    // Playlists from getPlaylists() carry no entries, and cached entries may
+    // be outdated. Fetching stores the songs in the LibraryProvider, which
+    // rebuilds this row with them. A failed fetch is retried on next rebuild.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!mounted) return;
+        final fetched =
+            await Provider.of<LibraryProvider>(context, listen: false)
+                .getPlaylist(playlist.id);
+        _fetched[playlist.id] = fetched;
+        if (mounted) setState(() {});
+      } catch (e) {
+        debugPrint('Error loading favorite playlist: $e');
+      } finally {
+        _inFlight.remove(playlist.id);
+      }
+    });
+  }
+
+  /// The provider may hand back a summary without entries (e.g. right after a
+  /// library refresh); fall back to the fetched songs of the same version.
+  List<Song> _songs() {
+    final playlist = widget.playlist;
+    final songs = playlist.songs;
+    if (songs != null && songs.isNotEmpty) return songs;
+    final fetched = _fetched[playlist.id];
+    if (fetched != null && fetched.changed == playlist.changed) {
+      return fetched.songs ?? const <Song>[];
+    }
+    return const <Song>[];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final songs = _songs();
+    if (songs.isEmpty) return const SizedBox.shrink();
+
+    final cardSize = widget.isDesktop ? 180.0 : 155.0;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 28),
+      child: HorizontalScrollSection(
+        title: widget.playlist.name,
+        padding: EdgeInsets.symmetric(horizontal: widget.hPad),
+        cardSize: cardSize,
+        onSeeAllTap: widget.onOpen,
+        children: songs.take(12).map((song) {
+          return MediaCard(
+            title: song.title,
+            subtitle: song.artist,
+            coverArt: song.coverArt,
+            size: cardSize,
+            onTap: () => widget.onPlaySong(song, songs),
+            onPlayPressed: () => widget.onPlaySong(song, songs),
+          );
+        }).toList(),
       ),
     );
   }

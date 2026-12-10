@@ -58,6 +58,20 @@ class Song {
   });
 
   factory Song.fromJson(Map<String, dynamic> json) {
+    double? parseGain(dynamic val) {
+      if (val == null) return null;
+      if (val is num) return val.toDouble();
+      if (val is String) {
+        final cleaned = val
+            .replaceAll('dB', '')
+            .replaceAll('db', '')
+            .replaceAll('%', '')
+            .trim();
+        return double.tryParse(cleaned);
+      }
+      return null;
+    }
+
     final replayGain = json['replayGain'] as Map<String, dynamic>?;
 
     return Song(
@@ -77,13 +91,25 @@ class Song {
       contentType: json['contentType']?.toString(),
       size: json['size'] as int?,
       path: json['path']?.toString(),
-      starred: json['starred'] != null ? true : false,
+      starred: json['starred'] != null,
       userRating: json['userRating'] as int?,
       isLocal: json['isLocal'] as bool? ?? false,
-      replayGainTrackGain: (replayGain?['trackGain'] as num?)?.toDouble(),
-      replayGainAlbumGain: (replayGain?['albumGain'] as num?)?.toDouble(),
-      replayGainTrackPeak: (replayGain?['trackPeak'] as num?)?.toDouble(),
-      replayGainAlbumPeak: (replayGain?['albumPeak'] as num?)?.toDouble(),
+      replayGainTrackGain: parseGain(replayGain?['trackGain'] ??
+          json['replayGainTrackGain'] ??
+          json['trackGain'] ??
+          json['rgTrackGain']),
+      replayGainAlbumGain: parseGain(replayGain?['albumGain'] ??
+          json['replayGainAlbumGain'] ??
+          json['albumGain'] ??
+          json['rgAlbumGain']),
+      replayGainTrackPeak: parseGain(replayGain?['trackPeak'] ??
+          json['replayGainTrackPeak'] ??
+          json['trackPeak'] ??
+          json['rgTrackPeak']),
+      replayGainAlbumPeak: parseGain(replayGain?['albumPeak'] ??
+          json['replayGainAlbumPeak'] ??
+          json['albumPeak'] ??
+          json['rgAlbumPeak']),
       artistParticipants: ArtistRef.parseList(json['artists']),
       created: json['created'] != null
           ? DateTime.tryParse(json['created'].toString())
@@ -118,7 +144,8 @@ class Song {
         if (replayGainAlbumPeak != null) 'albumPeak': replayGainAlbumPeak,
       },
       if (artistParticipants != null)
-        'artists': artistParticipants!.map((a) => a.toJson()).toList(),
+        'artists':
+            artistParticipants!.map((artist) => artist.toJson()).toList(),
       'created': created?.toIso8601String(),
       if (hasDolbyAtmos != null) 'hasDolbyAtmos': hasDolbyAtmos,
     };

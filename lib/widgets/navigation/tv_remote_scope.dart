@@ -4,8 +4,6 @@ import 'package:provider/provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/tv_detection_service.dart';
 
-/// Wraps the entire application with D-Pad TV Remote Control navigation,
-/// media key shortcuts, and high-visibility 10-foot focus management.
 class TvRemoteScope extends StatelessWidget {
   final Widget child;
 
@@ -26,18 +24,24 @@ class TvRemoteScope extends StatelessWidget {
       policy: ReadingOrderTraversalPolicy(),
       child: CallbackShortcuts(
         bindings: {
-          // Play / Pause media keys on TV remote controls
-          const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () => player?.togglePlayPause(),
-          const SingleActivator(LogicalKeyboardKey.mediaPlay): () => player?.play(),
-          const SingleActivator(LogicalKeyboardKey.mediaPause): () => player?.pause(),
-          const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () => player?.skipNext(),
-          const SingleActivator(LogicalKeyboardKey.mediaFastForward): () => player?.skipNext(),
-          const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () => player?.skipPrevious(),
-          const SingleActivator(LogicalKeyboardKey.mediaRewind): () => player?.skipPrevious(),
+          const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () =>
+              player?.togglePlayPause(),
+          const SingleActivator(LogicalKeyboardKey.mediaPlay): () =>
+              player?.play(),
+          const SingleActivator(LogicalKeyboardKey.mediaPause): () =>
+              player?.pause(),
+          const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () =>
+              player?.skipNext(),
+          const SingleActivator(LogicalKeyboardKey.mediaFastForward): () =>
+              player?.skipNext(),
+          const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () =>
+              player?.skipPrevious(),
+          const SingleActivator(LogicalKeyboardKey.mediaRewind): () =>
+              player?.skipPrevious(),
           const SingleActivator(LogicalKeyboardKey.space): () {
-            // Space toggles playback if focus is not on an editable text field
             final currentFocus = FocusManager.instance.primaryFocus;
-            if (currentFocus == null || currentFocus.context?.widget is! EditableText) {
+            if (currentFocus == null ||
+                currentFocus.context?.widget is! EditableText) {
               player?.togglePlayPause();
             }
           },
@@ -51,14 +55,15 @@ class TvRemoteScope extends StatelessWidget {
   }
 }
 
-/// Helper widget to make any card or list tile D-Pad focusable with a TV glow ring.
 class TvFocusableCard extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final BorderRadius? borderRadius;
   final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry? margin;
   final bool autoFocus;
+  final FocusNode? focusNode;
 
   const TvFocusableCard({
     super.key,
@@ -67,7 +72,9 @@ class TvFocusableCard extends StatefulWidget {
     this.onLongPress,
     this.borderRadius,
     this.padding,
+    this.margin,
     this.autoFocus = false,
+    this.focusNode,
   });
 
   @override
@@ -86,6 +93,7 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
 
     return FocusableActionDetector(
       autofocus: widget.autoFocus,
+      focusNode: widget.focusNode,
       onShowFocusHighlight: (focused) => setState(() => _isFocused = focused),
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
@@ -102,20 +110,23 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           padding: widget.padding,
-          transform: isTv && _isFocused ? Matrix4.diagonal3Values(1.03, 1.03, 1.0) : Matrix4.identity(),
+          margin: widget.margin,
+          transform: isTv && _isFocused
+              ? Matrix4.diagonal3Values(1.03, 1.03, 1.0)
+              : Matrix4.identity(),
           transformAlignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: radius,
             border: _isFocused
                 ? Border.all(
-                    color: isTv ? const Color(0xFFFFD700) : primary,
-                    width: isTv ? 2.5 : 2.0,
+                    color: isTv ? Colors.white : primary,
+                    width: isTv ? 3.0 : 2.0,
                   )
                 : Border.all(color: Colors.transparent, width: 2.0),
             boxShadow: _isFocused && isTv
                 ? [
                     BoxShadow(
-                      color: const Color(0xFFFFD700).withValues(alpha: 0.35),
+                      color: Colors.white.withValues(alpha: 0.25),
                       blurRadius: 18,
                       spreadRadius: 2,
                     ),

@@ -1,41 +1,56 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:musly/providers/providers.dart';
 import 'package:musly/services/local_music_service.dart';
+import '../../widgets/navigation/tv_remote_scope.dart';
+import '../../services/tv_detection_service.dart';
 import 'package:musly/services/recommendation_service.dart';
 import 'package:musly/services/theme_service.dart';
-import 'package:musly/services/update_service.dart';
+import 'package:musly/services/player_ui_settings_service.dart';
 import 'package:musly/services/usage_time_service.dart';
 import 'package:musly/theme/app_theme.dart';
 import 'package:musly/utils/navigation_helper.dart';
+import 'package:musly/utils/screen_helper.dart';
 import 'package:musly/widgets/widgets.dart';
 import 'package:musly/l10n/app_localizations.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
 import 'search_screen.dart';
+import 'tv_main_screen.dart';
 import 'package:musly/screens/media/fantasy_screen.dart';
 
 class PlayPauseIntent extends Intent {
   const PlayPauseIntent();
 }
 
-class _PlayPauseAction extends Action<PlayPauseIntent> {
+class PlayPauseAction extends Action<PlayPauseIntent> {
   final BuildContext context;
-  _PlayPauseAction(this.context);
+  PlayPauseAction(this.context);
 
   @override
   bool isEnabled(PlayPauseIntent intent) {
     final primaryFocus = FocusManager.instance.primaryFocus;
     if (primaryFocus != null) {
       final focusedContext = primaryFocus.context;
-      if (focusedContext != null &&
-          focusedContext.findAncestorWidgetOfExactType<EditableText>() != null) {
-        return false;
+      if (focusedContext != null) {
+        final widget = focusedContext.widget;
+        if (widget is EditableText ||
+            widget is TextField ||
+            widget is TextFormField) {
+          return false;
+        }
+        if (focusedContext.findAncestorWidgetOfExactType<EditableText>() !=
+                null ||
+            focusedContext.findAncestorWidgetOfExactType<TextField>() != null ||
+            focusedContext.findAncestorWidgetOfExactType<TextFormField>() !=
+                null ||
+            focusedContext.findAncestorStateOfType<EditableTextState>() !=
+                null) {
+          return false;
+        }
       }
     }
     return true;
@@ -69,9 +84,15 @@ class _MainScreenState extends State<MainScreen> {
     SearchScreen(),
   ];
 
+  // While a dialog, sheet or page on the root navigator (now playing, for one)
+  // covers this screen, the back swipe goes to that instead of a hidden page
+  // in the inner navigator. Shared by both layouts' inner navigators.
+  final _backGuard = CoveredBackGestureGuard();
+
   @override
   void dispose() {
     UsageTimeService().disposeService();
+    _backGuard.dispose();
     super.dispose();
   }
 
@@ -129,10 +150,8 @@ class _MainScreenState extends State<MainScreen> {
         libraryProvider.initialize();
       }
 
-      // Initialize usage time tracking for donation dialog
       UsageTimeService().initialize();
 
-      // Check periodically if we should show the support dialog (every 2 minutes)
       _startUsageTimeChecker();
 
       Future.delayed(const Duration(seconds: 2), () {
@@ -142,7 +161,6 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   void _startUsageTimeChecker() {
-    // Check every 2 minutes if we should show the support dialog
     Future.delayed(const Duration(minutes: 2), () {
       if (!mounted) return;
 
@@ -150,7 +168,6 @@ class _MainScreenState extends State<MainScreen> {
       if (usageService.shouldShowDialog) {
         _showSupportDialog();
       } else {
-        // Continue checking
         _startUsageTimeChecker();
       }
     });
@@ -165,193 +182,36 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _checkForUpdate() async {
-    final release = await UpdateService.checkForUpdate();
-    if (release == null || !mounted) return;
-    _showUpdateDialog(release);
+    if (!mounted) return;
+    await UpdateDialog.checkAndShow(context);
   }
 
-  void _showUpdateDialog(ReleaseInfo release) {
-    final l10n = AppLocalizations.of(context)!;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final changelog = UpdateService.stripMarkdown(release.body);
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        backgroundColor: isDark ? const Color(0xFF1C1C1E) : Colors.white,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 600),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(24),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppTheme.brandRed, AppTheme.brandPink],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      CupertinoIcons.arrow_up_circle_fill,
-                      color: Colors.white,
-                      size: 40,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      l10n.updateAvailable,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      l10n.updateAvailableSubtitle,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        _VersionBadge(
-                          label: l10n.updateCurrentVersion(
-                            UpdateService.currentVersion,
-                          ),
-                          color: Colors.white24,
-                        ),
-                        const SizedBox(width: 8),
-                        const Icon(
-                          CupertinoIcons.arrow_right,
-                          color: Colors.white70,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        _VersionBadge(
-                          label: l10n.updateLatestVersion(release.version),
-                          color: Colors.white.withValues(alpha: 0.3),
-                          bold: true,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (changelog.isNotEmpty)
-                Flexible(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.whatsNew,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: isDark ? Colors.white54 : Colors.black45,
-                            letterSpacing: 0.8,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Flexible(
-                          child: Scrollbar(
-                            thumbVisibility: true,
-                            child: SingleChildScrollView(
-                              child: Text(
-                                changelog,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  height: 1.5,
-                                  color:
-                                      isDark ? Colors.white70 : Colors.black87,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: Text(l10n.remindLater),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton.icon(
-                        onPressed: () async {
-                          Navigator.of(ctx).pop();
-                          final uri = Uri.parse(release.htmlUrl);
-                          if (await canLaunchUrl(uri)) {
-                            await launchUrl(
-                              uri,
-                              mode: LaunchMode.externalApplication,
-                            );
-                          }
-                        },
-                        icon: const Icon(
-                          CupertinoIcons.cloud_download,
-                          size: 18,
-                        ),
-                        label: Text(l10n.downloadUpdate),
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          backgroundColor: AppTheme.brandRed,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  bool get _isDesktop {
-    if (kIsWeb) return false;
-    return Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  bool _isLargeScreen(BuildContext context, [String? layoutMode]) {
+    final mode = layoutMode ?? PlayerUiSettingsService().getLayoutMode();
+    if (mode == 'mobile') return false;
+    if (mode == 'desktop') return true;
+    final size = MediaQuery.of(context).size;
+    return size.width >= 650 || size.shortestSide >= 600;
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      CoveredBackGestureScope(guard: _backGuard, child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final isLocalMode = authProvider.isLocalOnlyMode;
+    final isTv = Provider.of<TvDetectionService>(context).isTvMode;
 
-    if (_isDesktop) {
+    if (isTv) {
+      return TvMainScreen(isOfflineMode: widget.isOfflineMode);
+    }
+
+    final uiSettings = PlayerUiSettingsService();
+    return ValueListenableBuilder<String>(
+      valueListenable: uiSettings.layoutModeNotifier,
+      builder: (context, layoutMode, _) {
+        if (_isLargeScreen(context, layoutMode)) {
       final content = Scaffold(
         body: Column(
           children: [
@@ -362,14 +222,15 @@ class _MainScreenState extends State<MainScreen> {
                     selectedIndex: _currentIndex,
                     onDestinationSelected: (index) {
                       setState(() => _currentIndex = index);
-                      NavigationHelper.desktopNavigatorKey.currentState
+                      NavigationHelper.appNavigatorKey.currentState
                           ?.popUntil((route) => route.isFirst);
                     },
-                    navigatorKey: NavigationHelper.desktopNavigatorKey,
+                    navigatorKey: NavigationHelper.appNavigatorKey,
                   ),
                   Expanded(
                     child: Navigator(
-                      key: NavigationHelper.desktopNavigatorKey,
+                      key: NavigationHelper.appNavigatorKey,
+                      observers: [_backGuard],
                       onGenerateRoute: (settings) {
                         return PageRouteBuilder(
                           pageBuilder: (ctx, anim, _) => LazyIndexedStack(
@@ -387,6 +248,24 @@ class _MainScreenState extends State<MainScreen> {
                     ),
                   ),
                   ValueListenableBuilder<bool>(
+                    valueListenable: NavigationHelper.isDesktopLyricsOpen,
+                    builder: (context, isLyricsOpen, _) {
+                      if (!isLyricsOpen) return const SizedBox.shrink();
+                      return Selector<PlayerProvider, bool>(
+                        selector: (_, p) =>
+                            p.currentSong != null || p.isPlayingRadio,
+                        builder: (context, hasCurrentSong, _) {
+                          return hasCurrentSong
+                              ? DesktopLyricsPanel(
+                                  onClose: () => NavigationHelper
+                                      .isDesktopLyricsOpen.value = false,
+                                )
+                              : const SizedBox.shrink();
+                        },
+                      );
+                    },
+                  ),
+                  ValueListenableBuilder<bool>(
                     valueListenable: NavigationHelper.isDesktopQueueOpen,
                     builder: (context, isQueueOpen, _) {
                       if (!isQueueOpen) return const SizedBox.shrink();
@@ -396,8 +275,8 @@ class _MainScreenState extends State<MainScreen> {
                         builder: (context, hasCurrentSong, _) {
                           return hasCurrentSong
                               ? RightSidebar(
-                                  onClose: () =>
-                                      NavigationHelper.isDesktopQueueOpen.value = false,
+                                  onClose: () => NavigationHelper
+                                      .isDesktopQueueOpen.value = false,
                                 )
                               : const SizedBox.shrink();
                         },
@@ -411,8 +290,11 @@ class _MainScreenState extends State<MainScreen> {
               selector: (_, p) => p.currentSong != null || p.isPlayingRadio,
               builder: (context, hasCurrentSong, _) {
                 return hasCurrentSong
-                    ? DesktopPlayerBar(
-                        navigatorKey: NavigationHelper.desktopNavigatorKey,
+                    ? SafeArea(
+                        top: false,
+                        child: DesktopPlayerBar(
+                          navigatorKey: NavigationHelper.appNavigatorKey,
+                        ),
                       )
                     : const SizedBox.shrink();
               },
@@ -423,15 +305,18 @@ class _MainScreenState extends State<MainScreen> {
 
       return Shortcuts(
         shortcuts: <ShortcutActivator, Intent>{
-          const SingleActivator(LogicalKeyboardKey.space): const PlayPauseIntent(),
+          const SingleActivator(LogicalKeyboardKey.space):
+              const PlayPauseIntent(),
         },
         child: Actions(
           actions: <Type, Action<Intent>>{
-            PlayPauseIntent: _PlayPauseAction(context),
+            PlayPauseIntent: PlayPauseAction(context),
           },
-          child: Focus(
-            autofocus: true,
-            child: content,
+          child: TvRemoteScope(
+            child: Focus(
+              autofocus: true,
+              child: content,
+            ),
           ),
         ),
       );
@@ -447,7 +332,8 @@ class _MainScreenState extends State<MainScreen> {
             if (didPop) return;
             _handleBackButton();
           },
-          child: Scaffold(
+          child: TvRemoteScope(
+            child: Scaffold(
             backgroundColor: Theme.of(context).brightness == Brightness.dark
                 ? AppTheme.darkBackground
                 : AppTheme.lightBackground,
@@ -547,38 +433,102 @@ class _MainScreenState extends State<MainScreen> {
                     },
                   ),
                 Expanded(
-                  child: Navigator(
-                    key: NavigationHelper.mobileNavigatorKey,
-                    onGenerateRoute: (settings) {
-                      return MaterialPageRoute(
-                        builder: (_) => LazyIndexedStack(
-                          index: _currentIndex,
-                          children: _screens,
+                  child: liquidGlass
+                      ? Stack(
+                          children: [
+                            Positioned.fill(
+                              child: Navigator(
+                                key: NavigationHelper.appNavigatorKey,
+                                observers: [_backGuard],
+                                onGenerateRoute: (settings) {
+                                  return MaterialPageRoute(
+                                    builder: (_) => LazyIndexedStack(
+                                      index: _currentIndex,
+                                      children: _screens,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            if (MediaQuery.of(context).viewInsets.bottom == 0)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ClipRect(
+                                      child: AnimatedSize(
+                                        duration:
+                                            const Duration(milliseconds: 220),
+                                        curve: const Cubic(0.23, 1, 0.32, 1),
+                                        alignment: Alignment.topCenter,
+                                        child: hasCurrentSong
+                                            ? const MiniPlayer()
+                                            : const SizedBox(
+                                                width: double.infinity,
+                                                height: 0),
+                                      ),
+                                    ),
+                                    _buildGlassBottomNav(context),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        )
+                      : Column(
+                          children: [
+                            Expanded(
+                              child: Navigator(
+                                key: NavigationHelper.appNavigatorKey,
+                                observers: [_backGuard],
+                                onGenerateRoute: (settings) {
+                                  return MaterialPageRoute(
+                                    builder: (_) => LazyIndexedStack(
+                                      index: _currentIndex,
+                                      children: _screens,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            if (MediaQuery.of(context).viewInsets.bottom == 0)
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ClipRect(
+                                    child: AnimatedSize(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: const Cubic(0.23, 1, 0.32, 1),
+                                      alignment: Alignment.topCenter,
+                                      child: hasCurrentSong
+                                          ? const MiniPlayer()
+                                          : const SizedBox(
+                                              width: double.infinity,
+                                              height: 0),
+                                    ),
+                                  ),
+                                  _buildBottomNav(context),
+                                ],
+                              ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
                 ),
-                if (MediaQuery.of(context).viewInsets.bottom == 0)
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (hasCurrentSong) const MiniPlayer(),
-                      liquidGlass
-                          ? _buildGlassBottomNav(context)
-                          : _buildBottomNav(context),
-                    ],
-                  ),
               ],
             ),
           ),
+          ),
         );
+      },
+    );
       },
     );
   }
 
   void _handleBackButton() {
-    final navigatorState = NavigationHelper.mobileNavigatorKey.currentState;
+    final navigatorState = NavigationHelper.appNavigatorKey.currentState;
     if (navigatorState != null && navigatorState.canPop()) {
       navigatorState.pop();
       return;
@@ -599,57 +549,66 @@ class _MainScreenState extends State<MainScreen> {
     final safeBottom = MediaQuery.of(context).padding.bottom;
     final l10n = AppLocalizations.of(context)!;
 
+    final isApple = ScreenHelper.isApple(context);
     final items = [
       (
-        icon: CupertinoIcons.music_house,
-        activeIcon: CupertinoIcons.music_house_fill,
+        icon: isApple ? CupertinoIcons.music_house : Icons.home_outlined,
+        activeIcon: isApple ? CupertinoIcons.music_house_fill : Icons.home_rounded,
         label: l10n.home,
       ),
       (
-        icon: CupertinoIcons.collections,
-        activeIcon: CupertinoIcons.collections_solid,
+        icon: isApple ? CupertinoIcons.collections : Icons.library_music_outlined,
+        activeIcon: isApple ? CupertinoIcons.collections_solid : Icons.library_music_rounded,
         label: l10n.library,
       ),
       (
-        icon: CupertinoIcons.search,
-        activeIcon: CupertinoIcons.search,
+        icon: isApple ? CupertinoIcons.search : Icons.search_rounded,
+        activeIcon: isApple ? CupertinoIcons.search : Icons.search_rounded,
         label: l10n.search,
       ),
     ];
 
     return Padding(
       padding: EdgeInsets.fromLTRB(12, 4, 12, safeBottom > 0 ? safeBottom : 12),
-      child: Container(
-        height: 62,
-        decoration: BoxDecoration(
-          color: isDark
-              ? const Color(0xF018181A)
-              : const Color(0xF5FFFFFF),
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.12)
-                : Colors.black.withValues(alpha: 0.08),
-            width: 0.8,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.18),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(30),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            height: 62,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xB818181A)
+                  : const Color(0xD0FFFFFF),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.black.withValues(alpha: 0.08),
+                width: 0.8,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.15),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
-          ],
-        ),
-              child: Row(
-                children: List.generate(items.length, (idx) {
-                  final item = items[idx];
-                  final isSelected = _currentIndex == idx;
-                  return Expanded(
+            child: Row(
+              children: List.generate(items.length, (idx) {
+                final item = items[idx];
+                final isSelected = _currentIndex == idx;
+                return Expanded(
+                  child: Semantics(
+                    label: item.label,
+                    selected: isSelected,
+                    button: true,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         final navigatorState =
-                            NavigationHelper.mobileNavigatorKey.currentState;
+                            NavigationHelper.appNavigatorKey.currentState;
                         navigatorState?.popUntil((route) => route.isFirst);
 
                         if (idx == 2) {
@@ -692,21 +651,23 @@ class _MainScreenState extends State<MainScreen> {
                           Text(
                             item.label,
                             style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: isSelected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
+                              fontSize: 11,
+                              fontWeight:
+                                  isSelected ? FontWeight.w600 : FontWeight.w400,
                               color: isSelected
                                   ? accent
-                                  : (isDark ? Colors.white54 : Colors.black38),
+                                  : (isDark ? Colors.white60 : Colors.black54),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  );
-                }),
-              ),
+                  ),
+                );
+              }),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -715,6 +676,7 @@ class _MainScreenState extends State<MainScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final l10n = AppLocalizations.of(context)!;
+    final isApple = ScreenHelper.isApple(context);
 
     return Container(
       decoration: BoxDecoration(
@@ -732,7 +694,7 @@ class _MainScreenState extends State<MainScreen> {
           currentIndex: _currentIndex,
           onTap: (index) {
             final navigatorState =
-                NavigationHelper.mobileNavigatorKey.currentState;
+                NavigationHelper.appNavigatorKey.currentState;
             navigatorState?.popUntil((route) => route.isFirst);
 
             if (index == 2) {
@@ -757,52 +719,33 @@ class _MainScreenState extends State<MainScreen> {
           },
           items: [
             BottomNavigationBarItem(
-              icon: const Icon(CupertinoIcons.music_house),
-              activeIcon: const Icon(CupertinoIcons.music_house_fill),
+              icon: Icon(isApple
+                  ? CupertinoIcons.music_house
+                  : Icons.home_outlined),
+              activeIcon: Icon(isApple
+                  ? CupertinoIcons.music_house_fill
+                  : Icons.home_rounded),
               label: l10n.home,
             ),
             BottomNavigationBarItem(
-              icon: const Icon(CupertinoIcons.collections),
-              activeIcon: const Icon(CupertinoIcons.collections_solid),
+              icon: Icon(isApple
+                  ? CupertinoIcons.collections
+                  : Icons.library_music_outlined),
+              activeIcon: Icon(isApple
+                  ? CupertinoIcons.collections_solid
+                  : Icons.library_music_rounded),
               label: l10n.library,
             ),
             BottomNavigationBarItem(
-              icon: const Icon(CupertinoIcons.search),
-              activeIcon: const Icon(CupertinoIcons.search),
+              icon: Icon(isApple
+                  ? CupertinoIcons.search
+                  : Icons.search_rounded),
+              activeIcon: Icon(isApple
+                  ? CupertinoIcons.search
+                  : Icons.search_rounded),
               label: l10n.search,
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _VersionBadge extends StatelessWidget {
-  final String label;
-  final Color color;
-  final bool bold;
-
-  const _VersionBadge({
-    required this.label,
-    required this.color,
-    this.bold = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 12,
-          fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
         ),
       ),
     );

@@ -1,4 +1,5 @@
 export 'subsonic_service.dart';
+export 'android_auto_service.dart';
 export 'jellyfin_service.dart';
 export 'youtube_service.dart';
 export 'storage_service.dart';
@@ -20,3 +21,5 @@ export 'ytdlp_service.dart';
 export 'lrclib_service.dart';
 export 'playlist_cover_service.dart';
 export 'translation_ota_service.dart';
+export 'playlist_import_service.dart';
+export 'wakelock_service.dart';

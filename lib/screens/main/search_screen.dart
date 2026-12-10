@@ -8,6 +8,7 @@ import 'package:musly/providers/library_provider.dart';
 import 'package:musly/providers/player_provider.dart';
 import 'package:musly/providers/auth_provider.dart';
 import 'package:musly/services/subsonic_service.dart';
+import 'package:musly/services/tv_detection_service.dart';
 import 'package:musly/theme/app_theme.dart';
 import 'package:musly/utils/navigation_helper.dart';
 import 'package:musly/widgets/widgets.dart';
@@ -20,6 +21,7 @@ import 'package:musly/screens/media/song_collection_screen.dart';
 import 'package:musly/screens/media/favorites_screen.dart';
 import 'package:musly/screens/media/radio_screen.dart';
 import 'package:musly/services/player_ui_settings_service.dart';
+import 'package:musly/widgets/discovery/discovery_sheet.dart';
 import 'package:musly/l10n/app_localizations.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -34,7 +36,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final _focusNode = FocusNode();
   SearchResult? _searchResult;
   bool _isSearching = false;
-  String _selectedFilter = 'All'; // 'All' | 'Songs' | 'Artists' | 'Albums' | 'Playlists'
+  String _selectedFilter = 'All';
   Timer? _debounceTimer;
   final List<String> _recentQueries = [];
 
@@ -44,7 +46,9 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
-    PlayerUiSettingsService().liveSearchNotifier.addListener(_onLiveSearchChanged);
+    PlayerUiSettingsService()
+        .liveSearchNotifier
+        .addListener(_onLiveSearchChanged);
   }
 
   void _onLiveSearchChanged() {
@@ -53,7 +57,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   void dispose() {
-    PlayerUiSettingsService().liveSearchNotifier.removeListener(_onLiveSearchChanged);
+    PlayerUiSettingsService()
+        .liveSearchNotifier
+        .removeListener(_onLiveSearchChanged);
     _searchController.dispose();
     _focusNode.dispose();
     _debounceTimer?.cancel();
@@ -84,7 +90,8 @@ class _SearchScreenState extends State<SearchScreen> {
     });
 
     try {
-      final libraryProvider = Provider.of<LibraryProvider>(context, listen: false);
+      final libraryProvider =
+          Provider.of<LibraryProvider>(context, listen: false);
       final result = await libraryProvider.search(query);
 
       if (mounted && _searchController.text.trim() == query) {
@@ -112,36 +119,33 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
-  void _playSong(Song song, [List<Song>? queue]) {
+  void _playSong(Song song) {
     final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
-    final subsonic = Provider.of<SubsonicService>(context, listen: false);
-    if (subsonic.isYoutube || playerProvider.autoDjService.isEnabled) {
-      playerProvider.playSongWithRadio(song);
-    } else {
-      playerProvider.playSong(song, playlist: [song], startIndex: 0);
-    }
+    playerProvider.playSongWithRadio(song);
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isTv = Provider.of<TvDetectionService>(context).isTvMode;
     final hPad = _isDesktop ? 32.0 : 16.0;
     final query = _searchController.text.trim();
     final hasResults = _searchResult != null && query.isNotEmpty;
 
     return Scaffold(
-      backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+      backgroundColor:
+          isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       resizeToAvoidBottomInset: false,
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
-          // Modern music player design
           SliverAppBar(
             automaticallyImplyLeading: false,
             pinned: true,
             floating: false,
             expandedHeight: 140,
-            backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+            backgroundColor:
+                isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
             elevation: 0,
             flexibleSpace: FlexibleSpaceBar(
               titlePadding: EdgeInsets.only(left: hPad, bottom: 62),
@@ -162,41 +166,57 @@ class _SearchScreenState extends State<SearchScreen> {
                 child: Container(
                   height: 48,
                   decoration: BoxDecoration(
-                    color: isDark ? Colors.white : const Color(0xFFE5E7EB),
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.1),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+                    color: isDark
+                        ? const Color(0xFF1C1C1E)
+                        : const Color(0xFFE5E5EA),
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: isDark
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.05),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
                   ),
                   child: TextField(
                     controller: _searchController,
                     focusNode: _focusNode,
+                    autofocus: isTv,
+                    textInputAction: TextInputAction.search,
+                    onEditingComplete: () {
+                      _focusNode.unfocus();
+                    },
                     onChanged: _onSearchChanged,
-                    onSubmitted: (v) => _performSearch(v.trim()),
-                    style: const TextStyle(
-                      color: Colors.black87,
+                    onSubmitted: (v) {
+                      _performSearch(v.trim());
+                      _focusNode.unfocus();
+                    },
+                    style: TextStyle(
+                      color: isDark ? Colors.white : Colors.black87,
                       fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w500,
                     ),
                     decoration: InputDecoration(
-                      hintText: AppLocalizations.of(context)!.whatDoYouWantToPlay,
+                      hintText:
+                          AppLocalizations.of(context)!.whatDoYouWantToPlay,
                       hintStyle: TextStyle(
-                        color: Colors.black.withValues(alpha: 0.6),
+                        color: isDark ? Colors.white54 : Colors.black45,
                         fontSize: 15,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w400,
                       ),
-                      prefixIcon: const Icon(
+                      prefixIcon: Icon(
                         CupertinoIcons.search,
-                        color: Colors.black87,
-                        size: 22,
+                        color: isDark ? Colors.white70 : Colors.black54,
+                        size: 20,
                       ),
                       suffixIcon: query.isNotEmpty
                           ? IconButton(
-                              icon: const Icon(CupertinoIcons.clear_circled_solid, color: Colors.black54, size: 20),
+                              icon: Icon(
+                                  CupertinoIcons.clear_circled_solid,
+                                  color: isDark ? Colors.white54 : Colors.black45,
+                                  size: 18),
                               onPressed: _clearSearch,
                             )
                           : null,
@@ -208,8 +228,6 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
           ),
-
-          // Search Filter Pills (When Results are Active)
           if (hasResults)
             SliverToBoxAdapter(
               child: Container(
@@ -228,12 +246,17 @@ class _SearchScreenState extends State<SearchScreen> {
                     _buildFilterChip('Albums', 'Albums', isDark),
                     const SizedBox(width: 8),
                     _buildFilterChip('Playlists', 'Playlists', isDark),
+                    const SizedBox(width: 8),
+                    _buildFilterChip(
+                      'Online',
+                      AppLocalizations.of(context)?.searchOnline ??
+                          'Online Discovery',
+                      isDark,
+                    ),
                   ],
                 ),
               ),
             ),
-
-          // Body Content
           SliverToBoxAdapter(
             child: _isSearching
                 ? _buildSearchingState()
@@ -248,14 +271,26 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildFilterChip(String key, String label, bool isDark) {
     final isSelected = _selectedFilter == key;
+    final primary = Theme.of(context).colorScheme.primary;
+    final onPrimary =
+        ThemeData.estimateBrightnessForColor(primary) == Brightness.dark
+            ? Colors.white
+            : Colors.black;
+
     return GestureDetector(
-      onTap: () => setState(() => _selectedFilter = key),
+      onTap: () {
+        if (key == 'Online') {
+          DiscoverySheet.show(context, artistName: _searchController.text);
+          return;
+        }
+        setState(() => _selectedFilter = key);
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected
-              ? const Color(0xFF1DB954)
+              ? primary
               : (isDark ? const Color(0xFF282828) : const Color(0xFFE5E7EB)),
           borderRadius: BorderRadius.circular(20),
         ),
@@ -265,7 +300,9 @@ class _SearchScreenState extends State<SearchScreen> {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: isSelected ? Colors.black : (isDark ? Colors.white : Colors.black87),
+              color: isSelected
+                  ? onPrimary
+                  : (isDark ? Colors.white : Colors.black87),
             ),
           ),
         ),
@@ -274,11 +311,11 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildSearchingState() {
-    return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 48),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
       child: Center(
         child: CircularProgressIndicator(
-          color: Color(0xFF1DB954),
+          color: Theme.of(context).colorScheme.primary,
           strokeWidth: 3,
         ),
       ),
@@ -288,25 +325,27 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _buildBrowseAllSection(double hPad, bool isDark) {
     final authProvider = Provider.of<AuthProvider>(context);
     final subsonicService = Provider.of<SubsonicService>(context);
-    final isYoutube = subsonicService.isYoutube || authProvider.config?.isYoutube == true;
+    final isYoutube =
+        subsonicService.isYoutube || authProvider.config?.isYoutube == true;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(hPad, 16, hPad, 48),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Recent Searches if any
           if (_recentQueries.isNotEmpty) ...[
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   AppLocalizations.of(context)!.recentSearches,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 TextButton(
                   onPressed: () => setState(() => _recentQueries.clear()),
-                  child: Text(AppLocalizations.of(context)!.clear, style: const TextStyle(color: Colors.grey, fontSize: 13)),
+                  child: Text(AppLocalizations.of(context)!.clear,
+                      style: const TextStyle(color: Colors.grey, fontSize: 13)),
                 ),
               ],
             ),
@@ -322,14 +361,13 @@ class _SearchScreenState extends State<SearchScreen> {
                     _performSearch(q);
                   },
                   onDeleted: () => setState(() => _recentQueries.remove(q)),
-                  backgroundColor: isDark ? const Color(0xFF282828) : Colors.grey[200],
+                  backgroundColor:
+                      isDark ? const Color(0xFF282828) : Colors.grey[200],
                 );
               }).toList(),
             ),
             const SizedBox(height: 24),
           ],
-
-          // "Browse all" Title
           const Text(
             'Browse all',
             style: TextStyle(
@@ -339,13 +377,12 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
           const SizedBox(height: 16),
-
-          // Modern music player design
           LayoutBuilder(
             builder: (context, constraints) {
               final cols = _isDesktop ? 4 : 2;
               final spacing = 12.0;
-              final cardWidth = (constraints.maxWidth - spacing * (cols - 1)) / cols;
+              final cardWidth =
+                  (constraints.maxWidth - spacing * (cols - 1)) / cols;
 
               return Wrap(
                 spacing: spacing,
@@ -355,27 +392,39 @@ class _SearchScreenState extends State<SearchScreen> {
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Made For You',
-                      gradientColors: const [Color(0xFF1E3264), Color(0xFF283EA3)],
+                      gradientColors: const [
+                        Color(0xFF1E3264),
+                        Color(0xFF283EA3)
+                      ],
                       icon: CupertinoIcons.sparkles,
-                      onTap: () => NavigationHelper.push(context, const MadeForYouScreen()),
+                      onTap: () => NavigationHelper.push(
+                          context, const MadeForYouScreen()),
                     ),
                   ),
                   SizedBox(
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'New Releases',
-                      gradientColors: const [Color(0xFFE8115B), Color(0xFFFF4081)],
+                      gradientColors: const [
+                        Color(0xFFE8115B),
+                        Color(0xFFFF4081)
+                      ],
                       icon: CupertinoIcons.flame_fill,
-                      onTap: () => NavigationHelper.push(context, const NewReleasesScreen()),
+                      onTap: () => NavigationHelper.push(
+                          context, const NewReleasesScreen()),
                     ),
                   ),
                   SizedBox(
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Top Rated',
-                      gradientColors: const [Color(0xFF8D67AB), Color(0xFFBA68C8)],
+                      gradientColors: const [
+                        Color(0xFF8D67AB),
+                        Color(0xFFBA68C8)
+                      ],
                       icon: CupertinoIcons.star_fill,
-                      onTap: () => NavigationHelper.push(context, const TopRatedScreen()),
+                      onTap: () => NavigationHelper.push(
+                          context, const TopRatedScreen()),
                     ),
                   ),
                   if (!isYoutube)
@@ -383,34 +432,49 @@ class _SearchScreenState extends State<SearchScreen> {
                       width: cardWidth,
                       child: BrowseCategoryCard(
                         title: 'Radio Stations',
-                        gradientColors: const [Color(0xFF148A08), Color(0xFF43A047)],
+                        gradientColors: const [
+                          Color(0xFF148A08),
+                          Color(0xFF43A047)
+                        ],
                         icon: CupertinoIcons.antenna_radiowaves_left_right,
-                        onTap: () => NavigationHelper.push(context, const RadioScreen()),
+                        onTap: () =>
+                            NavigationHelper.push(context, const RadioScreen()),
                       ),
                     ),
                   SizedBox(
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Genres & Moods',
-                      gradientColors: const [Color(0xFFE91429), Color(0xFFFF5252)],
+                      gradientColors: const [
+                        Color(0xFFE91429),
+                        Color(0xFFFF5252)
+                      ],
                       icon: CupertinoIcons.music_albums_fill,
-                      onTap: () => NavigationHelper.push(context, const GenresScreen()),
+                      onTap: () =>
+                          NavigationHelper.push(context, const GenresScreen()),
                     ),
                   ),
                   SizedBox(
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Liked Songs',
-                      gradientColors: const [Color(0xFF450AF5), Color(0xFF8E8EE5)],
+                      gradientColors: const [
+                        Color(0xFF450AF5),
+                        Color(0xFF8E8EE5)
+                      ],
                       icon: CupertinoIcons.heart_fill,
-                      onTap: () => NavigationHelper.push(context, const FavoritesScreen()),
+                      onTap: () => NavigationHelper.push(
+                          context, const FavoritesScreen()),
                     ),
                   ),
                   SizedBox(
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Pop & Hits',
-                      gradientColors: const [Color(0xFF006450), Color(0xFF00897B)],
+                      gradientColors: const [
+                        Color(0xFF006450),
+                        Color(0xFF00897B)
+                      ],
                       icon: CupertinoIcons.music_mic,
                       onTap: () {
                         _searchController.text = 'Pop';
@@ -422,7 +486,10 @@ class _SearchScreenState extends State<SearchScreen> {
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Hip-Hop & Rap',
-                      gradientColors: const [Color(0xFFBC5900), Color(0xFFFB8C00)],
+                      gradientColors: const [
+                        Color(0xFFBC5900),
+                        Color(0xFFFB8C00)
+                      ],
                       icon: CupertinoIcons.speaker_3_fill,
                       onTap: () {
                         _searchController.text = 'Hip-Hop';
@@ -434,7 +501,10 @@ class _SearchScreenState extends State<SearchScreen> {
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Rock & Alt',
-                      gradientColors: const [Color(0xFF7358FF), Color(0xFF9575CD)],
+                      gradientColors: const [
+                        Color(0xFF7358FF),
+                        Color(0xFF9575CD)
+                      ],
                       icon: CupertinoIcons.guitars,
                       onTap: () {
                         _searchController.text = 'Rock';
@@ -446,7 +516,10 @@ class _SearchScreenState extends State<SearchScreen> {
                     width: cardWidth,
                     child: BrowseCategoryCard(
                       title: 'Chill & Relax',
-                      gradientColors: const [Color(0xFF503750), Color(0xFF8E24AA)],
+                      gradientColors: const [
+                        Color(0xFF503750),
+                        Color(0xFF8E24AA)
+                      ],
                       icon: CupertinoIcons.moon_stars_fill,
                       onTap: () {
                         _searchController.text = 'Chill';
@@ -465,8 +538,10 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildSearchResults(double hPad, bool isDark) {
     final result = _searchResult!;
-    final libraryProvider = Provider.of<LibraryProvider>(context, listen: false);
-    final subsonicService = Provider.of<SubsonicService>(context, listen: false);
+    final libraryProvider =
+        Provider.of<LibraryProvider>(context, listen: false);
+    final subsonicService =
+        Provider.of<SubsonicService>(context, listen: false);
 
     final query = _searchController.text.toLowerCase().trim();
     final songs = result.songs;
@@ -476,7 +551,10 @@ class _SearchScreenState extends State<SearchScreen> {
         .where((p) => p.name.toLowerCase().contains(query))
         .toList();
 
-    if (songs.isEmpty && artists.isEmpty && albums.isEmpty && playlists.isEmpty) {
+    if (songs.isEmpty &&
+        artists.isEmpty &&
+        albums.isEmpty &&
+        playlists.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 64),
         child: Center(
@@ -486,12 +564,38 @@ class _SearchScreenState extends State<SearchScreen> {
               const SizedBox(height: 12),
               Text(
                 'No results found for "${_searchController.text}"',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 4),
               const Text(
                 'Please check your spelling or try another query.',
                 style: TextStyle(color: Colors.grey, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                ),
+                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: Text(
+                  AppLocalizations.of(context)?.searchOnline ??
+                      'Discover Online (MusicBrainz & Lidarr)',
+                ),
+                onPressed: () {
+                  DiscoverySheet.show(
+                    context,
+                    artistName: _searchController.text,
+                  );
+                },
               ),
             ],
           ),
@@ -504,28 +608,27 @@ class _SearchScreenState extends State<SearchScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Modern music player design
           if (_selectedFilter == 'All' || _selectedFilter == 'Songs') ...[
-            if (songs.isNotEmpty || artists.isNotEmpty || albums.isNotEmpty) ...[
+            if (songs.isNotEmpty ||
+                artists.isNotEmpty ||
+                albums.isNotEmpty) ...[
               const Text(
                 'Top result',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12),
-
-              if (artists.isNotEmpty && (_selectedFilter == 'All' || _selectedFilter == 'Artists'))
+              if (artists.isNotEmpty &&
+                  (_selectedFilter == 'All' || _selectedFilter == 'Artists'))
                 _buildArtistTopResult(artists.first, subsonicService)
               else if (songs.isNotEmpty)
                 _buildSongTopResult(songs.first, songs, subsonicService)
               else if (albums.isNotEmpty)
                 _buildAlbumTopResult(albums.first, subsonicService),
-
               const SizedBox(height: 24),
             ],
           ],
-
-          // 2. Songs List
-          if ((_selectedFilter == 'All' || _selectedFilter == 'Songs') && songs.isNotEmpty) ...[
+          if ((_selectedFilter == 'All' || _selectedFilter == 'Songs') &&
+              songs.isNotEmpty) ...[
             const Text(
               'Songs',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -534,14 +637,13 @@ class _SearchScreenState extends State<SearchScreen> {
             ...songs.take(_selectedFilter == 'All' ? 5 : 20).map((song) {
               return SongTile(
                 song: song,
-                onTap: () => _playSong(song, songs),
+                onTap: () => _playSong(song),
               );
             }),
             const SizedBox(height: 24),
           ],
-
-          // 3. Artists Carousel (Circular Avatars)
-          if ((_selectedFilter == 'All' || _selectedFilter == 'Artists') && artists.isNotEmpty) ...[
+          if ((_selectedFilter == 'All' || _selectedFilter == 'Artists') &&
+              artists.isNotEmpty) ...[
             HorizontalScrollSection(
               title: 'Artists',
               padding: EdgeInsets.zero,
@@ -558,16 +660,15 @@ class _SearchScreenState extends State<SearchScreen> {
                   size: _isDesktop ? 160 : 140,
                   onTap: () => NavigationHelper.push(
                     context,
-                    ArtistScreen(artistId: artist.id),
+                    ArtistScreen(artistId: artist.id, artistName: artist.name),
                   ),
                 );
               }).toList(),
             ),
             const SizedBox(height: 24),
           ],
-
-          // 4. Albums Grid / Carousel
-          if ((_selectedFilter == 'All' || _selectedFilter == 'Albums') && albums.isNotEmpty) ...[
+          if ((_selectedFilter == 'All' || _selectedFilter == 'Albums') &&
+              albums.isNotEmpty) ...[
             HorizontalScrollSection(
               title: 'Albums',
               padding: EdgeInsets.zero,
@@ -587,40 +688,72 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
             const SizedBox(height: 24),
           ],
-
-          // 5. Playlists
-          if ((_selectedFilter == 'All' || _selectedFilter == 'Playlists') && playlists.isNotEmpty) ...[
+          if ((_selectedFilter == 'All' || _selectedFilter == 'Playlists') &&
+              playlists.isNotEmpty) ...[
             HorizontalScrollSection(
               title: 'Playlists',
               padding: EdgeInsets.zero,
               cardSize: _isDesktop ? 175 : 150,
               children: playlists.map((playlist) {
+                final cardSize = _isDesktop ? 175.0 : 150.0;
                 return MediaCard(
                   title: playlist.name,
                   subtitle: 'Playlist • Musly',
                   coverArt: playlist.coverArt,
-                  size: _isDesktop ? 175 : 150,
+                  artwork: PlaylistArtwork(
+                    playlist: playlist,
+                    size: cardSize - 24,
+                    borderRadius: 4,
+                  ),
+                  size: cardSize,
                   onTap: () => NavigationHelper.push(
                     context,
-                    PlaylistScreen(playlistId: playlist.id, playlistName: playlist.name),
+                    PlaylistScreen(
+                        playlistId: playlist.id, playlistName: playlist.name),
                   ),
                 );
               }).toList(),
             ),
           ],
+          const SizedBox(height: 20),
+          Center(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+              ),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+              label: Text(
+                AppLocalizations.of(context)?.searchOnline ??
+                    'Discover More Online (MusicBrainz & Lidarr)',
+              ),
+              onPressed: () {
+                DiscoverySheet.show(
+                  context,
+                  artistName: _searchController.text,
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildSongTopResult(Song song, List<Song> queue, SubsonicService subsonicService) {
+  Widget _buildSongTopResult(
+      Song song, List<Song> queue, SubsonicService subsonicService) {
     return TopResultCard(
       title: song.title,
       subtitle: song.artist ?? 'Unknown Artist',
       typeLabel: 'Song',
       imageUrl: song.coverArt,
-      onTap: () => _playSong(song, queue),
-      onPlayPressed: () => _playSong(song, queue),
+      onTap: () => _playSong(song),
+      onPlayPressed: () => _playSong(song),
     );
   }
 
@@ -636,11 +769,11 @@ class _SearchScreenState extends State<SearchScreen> {
       imageUrl: coverArt,
       onTap: () => NavigationHelper.push(
         context,
-        ArtistScreen(artistId: artist.id),
+        ArtistScreen(artistId: artist.id, artistName: artist.name),
       ),
       onPlayPressed: () => NavigationHelper.push(
         context,
-        ArtistScreen(artistId: artist.id),
+        ArtistScreen(artistId: artist.id, artistName: artist.name),
       ),
     );
   }

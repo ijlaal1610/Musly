@@ -12,8 +12,11 @@ import 'package:musly/services/offline_service.dart';
 import 'package:musly/theme/app_theme.dart';
 import 'package:musly/screens/media/download_playlist_status_screen.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import 'package:musly/widgets/settings/settings_section_card.dart';
-import 'package:musly/widgets/settings/settings_icon_badge.dart';
+import 'package:musly/widgets/settings/settings_switch_tile.dart';
+import 'package:musly/widgets/settings/settings_list_tile.dart';
+
 import 'package:musly/utils/context_extensions.dart';
 
 class SettingsStorageTab extends StatefulWidget {
@@ -40,7 +43,9 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
   String _imageCacheSize = '0 B';
   String _totalCacheSize = '0 B';
   int _parallelDownloads = 3;
+  int _downloadBitrate = 0;
   bool _keepScreenOn = true;
+  bool _autoDownloadFavorites = false;
 
   @override
   void initState() {
@@ -78,7 +83,9 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
       _musicCacheEnabled = _cacheSettings.getMusicCacheEnabled();
       _bpmCacheEnabled = _cacheSettings.getBpmCacheEnabled();
       _parallelDownloads = _offlineService.getParallelDownloadsCount();
+      _downloadBitrate = _offlineService.getDownloadBitrate();
       _keepScreenOn = _offlineService.getKeepScreenOn();
+      _autoDownloadFavorites = _offlineService.getAutoDownloadFavorites();
     });
   }
 
@@ -108,7 +115,8 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
   @override
   Widget build(BuildContext context) {
-    final isYoutube = Provider.of<SubsonicService>(context, listen: false).isYoutube;
+    final isYoutube =
+        Provider.of<SubsonicService>(context, listen: false).isYoutube;
 
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -161,9 +169,13 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
           children: [
             _buildDownloadLocationTile(),
             const SettingsDivider(),
+            _buildDownloadQualityTile(),
+            const SettingsDivider(),
             _buildParallelDownloadsTile(),
             const SettingsDivider(),
             _buildKeepScreenOnTile(),
+            const SettingsDivider(),
+            _buildAutoDownloadFavoritesTile(),
             const SettingsDivider(),
             _buildOfflineInfo(),
             const SettingsDivider(),
@@ -203,32 +215,13 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
     required bool value,
     required Function(bool) onChanged,
   }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(colors: iconGradient),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(icon, color: Colors.white, size: 18),
-      ),
-      title: Text(title, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: value,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: onChanged,
-      ),
+    return SettingsSwitchTile(
+      gradientColors: iconGradient,
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      value: value,
+      onChanged: onChanged,
     );
   }
 
@@ -258,140 +251,66 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
         return SettingsSectionCard(
           title: l10n.localMusicLibrary,
           children: [
-            // Merge toggle
-            SwitchListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              secondary: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF8B5CF6), Color(0xFFA78BFA)],
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(CupertinoIcons.music_albums, color: Colors.white, size: 18),
-              ),
-              title: Text(l10n.mergeLocalLibrary, style: const TextStyle(fontSize: 16)),
-              subtitle: Text(
-                l10n.mergeLocalLibrarySubtitle,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-                ),
-              ),
+            SettingsSwitchTile(
+              gradientColors: const [Color(0xFF8B5CF6), Color(0xFFA78BFA)],
+              icon: CupertinoIcons.music_albums,
+              title: l10n.mergeLocalLibrary,
+              subtitle: l10n.mergeLocalLibrarySubtitle,
               value: context.watch<LibraryProvider>().mergeLocalLibrary,
               onChanged: (value) {
                 final libraryProvider = context.read<LibraryProvider>();
                 if (value) {
-                  // Enable merge mode
-                  libraryProvider.setLocalMusicService(localMusic, mergeWithServer: true);
+                  libraryProvider.setLocalMusicService(localMusic,
+                      mergeWithServer: true);
                 } else {
-                  // Disable merge mode
                   libraryProvider.setMergeLocalLibrary(false);
                 }
               },
             ),
             const SettingsDivider(),
-            // Local music stats
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              leading: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF34C759), Color(0xFF30D158)],
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(CupertinoIcons.music_note, color: Colors.white, size: 18),
-              ),
-              title: Text(l10n.localMusicStats, style: const TextStyle(fontSize: 16)),
+            SettingsListTile(
+              gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
+              icon: CupertinoIcons.music_note,
+              title: l10n.localMusicStats,
+              subtitle: localMusic.isScanning ? localMusic.scanStatus : null,
               trailing: Text(
                 '${localMusic.songCount} ${l10n.songs.toLowerCase()}',
                 style: TextStyle(
                   fontSize: 14,
-                  color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
+                  color: context.isDark
+                      ? AppTheme.darkSecondaryText
+                      : AppTheme.lightSecondaryText,
                 ),
               ),
-              subtitle: localMusic.isScanning
-                ? Text(localMusic.scanStatus, style: const TextStyle(fontSize: 12))
-                : null,
             ),
             const SettingsDivider(),
-            // Add folder button
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              leading: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF007AFF), Color(0xFF5AC8FA)],
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(CupertinoIcons.plus, color: Colors.white, size: 18),
-              ),
-              title: Text(l10n.addMusicFolder, style: const TextStyle(fontSize: 16)),
+            SettingsListTile(
+              gradientColors: const [Color(0xFF007AFF), Color(0xFF5AC8FA)],
+              icon: CupertinoIcons.plus,
+              title: l10n.addMusicFolder,
               onTap: () => _addMusicFolder(context, localMusic),
             ),
-            // Show custom paths
             if (customPaths.isNotEmpty) ...[
               const SettingsDivider(),
-              ...customPaths.map((path) => ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                leading: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFFFF9500), Color(0xFFFFB340)],
+              ...customPaths.map((path) => SettingsListTile(
+                    gradientColors: const [Color(0xFFFF9500), Color(0xFFFFB340)],
+                    icon: CupertinoIcons.folder_fill,
+                    title: p.basename(path),
+                    subtitle: path,
+                    trailing: IconButton(
+                      icon: const Icon(CupertinoIcons.delete,
+                          color: Colors.red, size: 20),
+                      onPressed: () =>
+                          _removeMusicFolder(context, localMusic, path),
                     ),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(CupertinoIcons.folder_fill, color: Colors.white, size: 18),
-                ),
-                title: Text(
-                  path.split('/').last,
-                  style: const TextStyle(fontSize: 16),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  path,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  icon: const Icon(CupertinoIcons.delete, color: Colors.red, size: 20),
-                  onPressed: () => _removeMusicFolder(context, localMusic, path),
-                ),
-              )),
+                  )),
             ],
             const SettingsDivider(),
-            // Rescan button
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              leading: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF5856D6), Color(0xFF7B68EE)],
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(CupertinoIcons.refresh, color: Colors.white, size: 18),
-              ),
-              title: Text(l10n.rescanLocalMusic, style: const TextStyle(fontSize: 16)),
-              enabled: !localMusic.isScanning,
-              onTap: () => _rescanLocalMusic(context, localMusic),
+            SettingsListTile(
+              gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
+              icon: CupertinoIcons.refresh,
+              title: l10n.rescanLocalMusic,
+              onTap: localMusic.isScanning ? null : () => _rescanLocalMusic(context, localMusic),
             ),
           ],
         );
@@ -399,7 +318,8 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
     );
   }
 
-  Future<void> _addMusicFolder(BuildContext context, LocalMusicService service) async {
+  Future<void> _addMusicFolder(
+      BuildContext context, LocalMusicService service) async {
     final path = await service.pickMusicDirectory();
     if (path == null) return;
     if (!context.mounted) return;
@@ -407,14 +327,15 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.folderAdded(path))),
     );
-    // Trigger a rescan if merge mode is enabled
+
     final libraryProvider = context.read<LibraryProvider>();
     if (libraryProvider.mergeLocalLibrary) {
       service.scanForMusic();
     }
   }
 
-  Future<void> _removeMusicFolder(BuildContext context, LocalMusicService service, String path) async {
+  Future<void> _removeMusicFolder(
+      BuildContext context, LocalMusicService service, String path) async {
     final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -444,61 +365,115 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
   Widget _buildKeepScreenOnTile() {
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFF9500), Color(0xFFFFCC00)],
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFFF9500), Color(0xFFFFCC00)],
+      icon: CupertinoIcons.bolt_fill,
+      title: l10n.keepScreenOnDuringDownload,
+      subtitle: l10n.keepScreenOnDuringDownloadSubtitle,
+      value: _keepScreenOn,
+      onChanged: (value) async {
+        setState(() => _keepScreenOn = value);
+        await _offlineService.setKeepScreenOn(value);
+      },
+    );
+  }
+
+  Widget _buildAutoDownloadFavoritesTile() {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFE91E63), Color(0xFFF06292)],
+      icon: CupertinoIcons.heart_solid,
+      title: 'Auto Download Favorites',
+      subtitle: 'Automatically download songs when added to favorites',
+      value: _autoDownloadFavorites,
+      onChanged: _toggleAutoDownloadFavorites,
+    );
+  }
+
+  Widget _buildDownloadQualityTile() {
+    final l10n = AppLocalizations.of(context)!;
+    final bitrate = _downloadBitrate;
+    final label = bitrate == 0
+        ? l10n.transcodingBitrateOriginal
+        : '$bitrate kbps';
+
+    return SettingsListTile(
+      gradientColors: const [Color(0xFFFF9500), Color(0xFFFFCC00)],
+      icon: CupertinoIcons.slider_horizontal_3,
+      title: l10n.downloadQuality,
+      subtitle: l10n.downloadQualitySubtitle,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(CupertinoIcons.bolt_fill, color: Colors.white, size: 18),
+          const SizedBox(width: 4),
+          Icon(
+            CupertinoIcons.chevron_right,
+            size: 16,
+            color: context.isDark
+                ? AppTheme.darkSecondaryText
+                : AppTheme.lightSecondaryText,
+          ),
+        ],
       ),
-      title: Text(l10n.keepScreenOnDuringDownload, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        l10n.keepScreenOnDuringDownloadSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
+      onTap: _showDownloadQualityDialog,
+    );
+  }
+
+  Future<void> _showDownloadQualityDialog() async {
+    final l10n = AppLocalizations.of(context)!;
+    final bitrates = [0, 320, 256, 192, 128];
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.downloadQuality),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: bitrates.map((b) {
+            final isSelected = b == _downloadBitrate;
+            final label = b == 0 ? l10n.transcodingBitrateOriginal : '$b kbps';
+            return ListTile(
+              title: Text(label),
+              leading: Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? Theme.of(context).colorScheme.primary : null,
+              ),
+              onTap: () => Navigator.pop(context, b),
+            );
+          }).toList(),
         ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _keepScreenOn,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
-          setState(() => _keepScreenOn = value);
-          await _offlineService.setKeepScreenOn(value);
-        },
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.cancel),
+          ),
+        ],
       ),
     );
+
+    if (selected != null && selected != _downloadBitrate) {
+      await _offlineService.setDownloadBitrate(selected);
+      setState(() {
+        _downloadBitrate = selected;
+      });
+    }
   }
 
   Widget _buildParallelDownloadsTile() {
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF007AFF), Color(0xFF5AC8FA)],
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(CupertinoIcons.arrow_down_to_line, color: Colors.white, size: 18),
-      ),
-      title: Text(l10n.parallelDownloads, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        l10n.parallelDownloadsSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-        ),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF007AFF), Color(0xFF5AC8FA)],
+      icon: CupertinoIcons.arrow_down_to_line,
+      title: l10n.parallelDownloads,
+      subtitle: l10n.parallelDownloadsSubtitle,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -514,7 +489,9 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
           Icon(
             CupertinoIcons.chevron_right,
             size: 16,
-            color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
+            color: context.isDark
+                ? AppTheme.darkSecondaryText
+                : AppTheme.lightSecondaryText,
           ),
         ],
       ),
@@ -525,22 +502,13 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
   Widget _buildDownloadLocationTile() {
     final customPath = _offlineService.getCustomDownloadPath();
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: const SettingsIconBadge(
-        icon: CupertinoIcons.folder_badge_plus,
-        gradientColors: [Color(0xFF007AFF), Color(0xFF00C6FF)],
-      ),
-      title: Text(l10n.downloadFolder, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        customPath != null && customPath.isNotEmpty ? customPath : l10n.downloadFolderDefault,
-        style: TextStyle(
-          fontSize: 12,
-          color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF007AFF), Color(0xFF00C6FF)],
+      icon: CupertinoIcons.folder_badge_plus,
+      title: l10n.downloadFolder,
+      subtitle: customPath != null && customPath.isNotEmpty
+            ? customPath
+            : l10n.downloadFolderDefault,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -555,7 +523,9 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
           Icon(
             CupertinoIcons.chevron_right,
             size: 16,
-            color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
+            color: context.isDark
+                ? AppTheme.darkSecondaryText
+                : AppTheme.lightSecondaryText,
           ),
         ],
       ),
@@ -586,15 +556,19 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
           children: [1, 2, 3, 4, 5].map((count) {
             final isSelected = count == _parallelDownloads;
             return ListTile(
-              title: Text('$count ${count == 1 ? l10n.downloadSingular : l10n.downloadPlural}'),
+              title: Text(
+                  '$count ${count == 1 ? l10n.downloadSingular : l10n.downloadPlural}'),
               subtitle: count == 1
-                ? Text(l10n.slowerButStable)
-                : count == 5
-                  ? Text(l10n.fasterButMoreData)
-                  : null,
+                  ? Text(l10n.slowerButStable)
+                  : count == 5
+                      ? Text(l10n.fasterButMoreData)
+                      : null,
               leading: Icon(
-                isSelected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                color: isSelected ? Theme.of(context).colorScheme.primary : null,
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color:
+                    isSelected ? Theme.of(context).colorScheme.primary : null,
               ),
               onTap: () => Navigator.pop(context, count),
             );
@@ -617,10 +591,10 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
     }
   }
 
-  Future<void> _rescanLocalMusic(BuildContext context, LocalMusicService service) async {
+  Future<void> _rescanLocalMusic(
+      BuildContext context, LocalMusicService service) async {
     if (service.isScanning) return;
 
-    // Request permission first
     final hasPermission = await service.requestPermission();
     if (!hasPermission) {
       if (context.mounted) {
@@ -637,33 +611,14 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
   Widget _buildAudioCacheRow() {
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF34C759), Color(0xFF30D158)],
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(
-          CupertinoIcons.music_note,
-          color: Colors.white,
-          size: 16,
-        ),
-      ),
-      title: Text(l10n.songsStreamCache, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        l10n.cacheDiskUsage(_audioCacheSize),
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-        ),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
+      icon: CupertinoIcons.music_note,
+      title: l10n.songsStreamCache,
+      subtitle: l10n.cacheDiskUsage(_audioCacheSize),
       trailing: IconButton(
-        icon: const Icon(CupertinoIcons.trash, size: 20, color: Color(0xFFFF3B30)),
+        icon: const Icon(CupertinoIcons.trash,
+            size: 20, color: Color(0xFFFF3B30)),
         tooltip: l10n.clearAudioCacheTooltip,
         onPressed: _clearAudioCache,
       ),
@@ -672,33 +627,14 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
   Widget _buildImageCacheRow() {
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFF9500), Color(0xFFFFCC00)],
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(
-          CupertinoIcons.photo,
-          color: Colors.white,
-          size: 16,
-        ),
-      ),
-      title: Text(l10n.imageArtworkCache, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        l10n.cacheDiskUsage(_imageCacheSize),
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-        ),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFFFF9500), Color(0xFFFFCC00)],
+      icon: CupertinoIcons.photo,
+      title: l10n.imageArtworkCache,
+      subtitle: l10n.cacheDiskUsage(_imageCacheSize),
       trailing: IconButton(
-        icon: const Icon(CupertinoIcons.trash, size: 20, color: Color(0xFFFF3B30)),
+        icon: const Icon(CupertinoIcons.trash,
+            size: 20, color: Color(0xFFFF3B30)),
         tooltip: l10n.clearImageCacheTooltip,
         onPressed: _clearImageCache,
       ),
@@ -707,34 +643,11 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
   Widget _buildClearAllCacheButton() {
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFF3B30), Color(0xFFFF453A)],
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(
-          CupertinoIcons.trash_fill,
-          color: Colors.white,
-          size: 16,
-        ),
-      ),
-      title: Text(
-        l10n.clearAllCache,
-        style: const TextStyle(fontSize: 16, color: Color(0xFFFF3B30)),
-      ),
-      subtitle: Text(
-        l10n.totalCacheDiskUsage(_totalCacheSize),
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-        ),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFFFF3B30), Color(0xFFFF453A)],
+      icon: CupertinoIcons.trash_fill,
+      title: l10n.clearAllCache,
+      subtitle: l10n.totalCacheDiskUsage(_totalCacheSize),
       onTap: _clearAllCache,
     );
   }
@@ -748,6 +661,11 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
         SnackBar(content: Text(l10n.audioCacheCleared)),
       );
     }
+  }
+
+  void _toggleAutoDownloadFavorites(bool value) async {
+    setState(() => _autoDownloadFavorites = value);
+    await _offlineService.setAutoDownloadFavorites(value);
   }
 
   void _clearImageCache() async {
@@ -772,20 +690,15 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
   }
 
   Widget _buildOfflineInfo() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF007AFF), Color(0xFF5AC8FA)],
-        icon: CupertinoIcons.arrow_down_circle,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.downloadedSongs,
-        style: const TextStyle(fontSize: 16),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF007AFF), Color(0xFF5AC8FA)],
+      icon: CupertinoIcons.arrow_down_circle,
+      title: AppLocalizations.of(context)!.downloadedSongs,
       trailing: Text(
         AppLocalizations.of(
           context,
-        )!.downloadedStats(_downloadedCount, _downloadedSize),
+        )!
+            .downloadedStats(_downloadedCount, _downloadedSize),
         style: TextStyle(
           fontSize: 14,
           color: context.isDark
@@ -806,40 +719,16 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
             : state.isDownloading
                 ? '${state.currentProgress}/${state.totalCount}'
                 : l10n.noDownloadsInProgress;
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          leading: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: state.isDownloading
-                    ? const [Color(0xFF34C759), Color(0xFF30D158)]
-                    : const [Color(0xFF8E8E93), Color(0xFFAEAEB2)],
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              state.isDownloading
-                  ? CupertinoIcons.arrow_down_circle_fill
-                  : CupertinoIcons.arrow_down_circle,
-              color: Colors.white,
-              size: 18,
-            ),
-          ),
-          title: Text(l10n.activeDownloads, style: const TextStyle(fontSize: 16)),
-          subtitle: Text(
-            subtitle,
-            style: TextStyle(
-              fontSize: 12,
-              color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+        return SettingsListTile(
+          gradientColors: state.isDownloading
+              ? const [Color(0xFF34C759), Color(0xFF30D158)]
+              : const [Color(0xFF8E8E93), Color(0xFFAEAEB2)],
+          icon: state.isDownloading
+              ? CupertinoIcons.arrow_down_circle_fill
+              : CupertinoIcons.arrow_down_circle,
+          title: l10n.activeDownloads,
+          subtitle: subtitle,
           trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
-          // Navigation wired up in feature/download-detail-screens
-          onTap: null,
         );
       },
     );
@@ -850,20 +739,11 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
     return ValueListenableBuilder<Set<String>>(
       valueListenable: _offlineService.downloadedSongIds,
       builder: (context, ids, _) {
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
-        icon: CupertinoIcons.music_note_list,
-      ),
-          title: Text(l10n.playlistDownloads, style: const TextStyle(fontSize: 16)),
-          subtitle: Text(
-            l10n.playlistSongsDownloadedCount(ids.length),
-            style: TextStyle(
-              fontSize: 12,
-              color: context.isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
-            ),
-          ),
+        return SettingsListTile(
+          gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
+          icon: CupertinoIcons.music_note_list,
+          title: l10n.playlistDownloads,
+          subtitle: l10n.playlistSongsDownloadedCount(ids.length),
           trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
@@ -887,22 +767,13 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
         if (isDownloading) {
           return Column(
             children: [
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
-                ),
-                leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
-        icon: CupertinoIcons.arrow_down_circle_fill,
-      ),
-                title: Text(
-                  AppLocalizations.of(context)!.downloadingLibrary(
+              SettingsListTile(
+                gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
+                icon: CupertinoIcons.arrow_down_circle_fill,
+                title: AppLocalizations.of(context)!.downloadingLibrary(
                     downloadState.currentProgress,
                     downloadState.totalCount,
                   ),
-                  style: const TextStyle(fontSize: 16),
-                ),
                 trailing: IconButton(
                   icon: const Icon(Icons.close, size: 20),
                   onPressed: () {
@@ -926,19 +797,10 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
           );
         }
 
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
-          ),
-          leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
-        icon: CupertinoIcons.cloud_download,
-      ),
-          title: Text(
-            AppLocalizations.of(context)!.downloadAllLibrary,
-            style: const TextStyle(fontSize: 16, color: Color(0xFF34C759)),
-          ),
+        return SettingsListTile(
+          gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
+          icon: CupertinoIcons.cloud_download,
+          title: AppLocalizations.of(context)!.downloadAllLibrary,
           onTap: _downloadAllLibrary,
         );
       },
@@ -951,7 +813,6 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
       final subsonicService = context.read<SubsonicService>();
       final l10n = AppLocalizations.of(context)!;
 
-      // Show loading indicator
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -963,10 +824,9 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
       await libraryProvider.ensureLibraryLoaded();
 
-      // If still empty, try to refresh from server with a small delay
       if (libraryProvider.cachedAllSongs.isEmpty) {
         await Future.delayed(const Duration(milliseconds: 500));
-        // Force refresh by calling refresh method
+
         await libraryProvider.refresh();
       }
 
@@ -1005,7 +865,8 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
           content: Text(
             AppLocalizations.of(
               context,
-            )!.downloadLibraryConfirm(allSongs.length),
+            )!
+                .downloadLibraryConfirm(allSongs.length),
           ),
           actions: [
             TextButton(
@@ -1048,27 +909,10 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
   }
 
   Widget _buildDeleteDownloadsButton() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFF3B30), Color(0xFFFF453A)],
-          ),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Icon(
-          CupertinoIcons.trash_fill,
-          color: Colors.white,
-          size: 16,
-        ),
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.deleteDownloads,
-        style: const TextStyle(fontSize: 16, color: Color(0xFFFF3B30)),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFFFF3B30), Color(0xFFFF453A)],
+      icon: CupertinoIcons.trash_fill,
+      title: AppLocalizations.of(context)!.deleteDownloads,
       onTap: () async {
         await _offlineService.deleteAllDownloads();
         await _loadOfflineInfo();
@@ -1085,16 +929,10 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
 
   Widget _buildBPMCacheInfo() {
     final cachedCount = _bpmAnalyzer.getCachedCount();
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
-        icon: CupertinoIcons.speedometer,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.cachedBpms,
-        style: const TextStyle(fontSize: 16),
-      ),
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
+      icon: CupertinoIcons.speedometer,
+      title: AppLocalizations.of(context)!.cachedBpms,
       trailing: Text(
         '$cachedCount',
         style: TextStyle(
@@ -1113,7 +951,8 @@ class _SettingsStorageTabState extends State<SettingsStorageTab> {
       padding: const EdgeInsets.all(16),
       child: LinearProgressIndicator(
         value: progress,
-        backgroundColor: context.isDark ? AppTheme.darkCard : AppTheme.lightDivider,
+        backgroundColor:
+            context.isDark ? AppTheme.darkCard : AppTheme.lightDivider,
         valueColor: AlwaysStoppedAnimation<Color>(
           Theme.of(context).colorScheme.primary,
         ),

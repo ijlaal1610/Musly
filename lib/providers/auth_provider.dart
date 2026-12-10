@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+
 import '../models/server_config.dart';
 import '../services/services.dart';
 
@@ -22,9 +24,24 @@ class AuthProvider extends ChangeNotifier {
   String? _error;
   ServerConfig? _config;
   bool _hasOfflineContent = false;
+  bool _disposed = false;
+  final _savedConfigLoaded = Completer<void>();
 
   AuthProvider(this._subsonicService, this._storageService) {
     _loadSavedConfig();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) {
+      super.notifyListeners();
+    }
   }
 
   AuthState get state => _state;
@@ -32,9 +49,32 @@ class AuthProvider extends ChangeNotifier {
   ServerConfig? get config => _config;
   bool get isAuthenticated => _state == AuthState.authenticated;
   bool get hasOfflineContent => _hasOfflineContent;
+  bool get isLocalOnlyMode => _config?.serverType == 'local';
+
+  /// Completes once the server saved by the previous session, if any, has been
+  /// handed to [SubsonicService], or once it is known there is none.
+  ///
+  /// Includes SubsonicService's LAN check, so a restored track streams from
+  /// the same address as any other: up to 3 s when the saved LAN address
+  /// doesn't answer. Doesn't wait for the server ping, which can take 30 s.
+  /// PlayerProvider holds back media commands that start the app until then.
+  Future<void> get savedConfigLoaded => _savedConfigLoaded.future;
+
+  void _completeSavedConfigLoaded() {
+    if (!_savedConfigLoaded.isCompleted) _savedConfigLoaded.complete();
+  }
 
   Future<void> _loadSavedConfig() async {
+    try {
+      await _restoreSavedConfig();
+    } finally {
+      _completeSavedConfigLoaded();
+    }
+  }
+
+  Future<void> _restoreSavedConfig() async {
     final config = await _storageService.getServerConfig();
+    if (_config != null && _config != config) return;
     if (config != null && config.isValid) {
       _config = config;
 
@@ -46,65 +86,108 @@ class AuthProvider extends ChangeNotifier {
       }
 
       await _subsonicService.configure(config);
+      _completeSavedConfigLoaded();
+      if (_config != config) return;
       await _verifyConnection();
     } else {
+      if (_config != null) return;
       _state = AuthState.unauthenticated;
       notifyListeners();
     }
   }
 
   Future<void> _verifyConnection() async {
-    debugPrint('[Auth] _verifyConnection: pinging ${_config?.serverUrl}');
+    final targetConfig = _config;
     _state = AuthState.authenticating;
     notifyListeners();
 
     PingResult? pingResult;
+    Future<PingResult>? stillPinging;
     const maxAttempts = 3;
     for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-      pingResult = await _subsonicService.pingWithError().timeout(
-            const Duration(seconds: 10),
-            onTimeout: () =>
-                PingResult(success: false, error: 'Connection timed out'),
+      if (_config != targetConfig) return;
+      var timedOut = false;
+      final ping = _subsonicService.pingWithError();
+      pingResult = await ping.timeout(
+            const Duration(seconds: 7),
+            onTimeout: () {
+              timedOut = true;
+              return PingResult(success: false, error: 'Connection timed out');
+            },
           );
-      if (pingResult.success) break;
-      debugPrint(
-          '[Auth] Ping attempt $attempt/$maxAttempts failed: ${pingResult.error}');
+      if (_config != targetConfig) return;
+      // Retry only a ping that failed (e.g. the network was still coming
+      // up), not one that timed out: a new one would most likely hang too,
+      // only delaying the offer of offline mode, while this one may still
+      // get an answer (see _useLateAnswer). 7 s still covers Android's DNS
+      // resolver resending a lost query after 5 s.
+      if (timedOut) stillPinging = ping;
+      if (pingResult.success || timedOut) break;
       if (attempt < maxAttempts) {
         await Future.delayed(const Duration(seconds: 2));
       }
     }
-    if (pingResult!.success) {
-      debugPrint(
-          '[Auth] Ping OK — type=${pingResult.serverType} version=${pingResult.serverVersion}');
-      if (_config != null) {
-        final updatedConfig = _config!.copyWith(
-          serverType: pingResult.serverType,
-          serverVersion: pingResult.serverVersion,
-        );
-        if (updatedConfig.serverType != _config!.serverType ||
-            updatedConfig.serverVersion != _config!.serverVersion) {
-          _config = updatedConfig;
-          await _storageService.saveServerConfig(updatedConfig);
-        }
-      }
-      debugPrint('[Auth] State: authenticating → authenticated');
-      _state = AuthState.authenticated;
 
-      final offlineService = OfflineService();
-      await offlineService.initialize();
-      offlineService.flushPendingScrobbles(_subsonicService).catchError(
-            (e) => debugPrint('Error flushing pending scrobbles: $e'),
-          );
+    if (_config != targetConfig) return;
+
+    if (pingResult != null && pingResult.success) {
+      if (!await _onServerReached(pingResult, targetConfig)) return;
     } else {
-      debugPrint('[Auth] Ping failed: ${pingResult.error}');
-
       final offlineService = OfflineService();
       await offlineService.initialize();
+      if (_config != targetConfig) return;
       _hasOfflineContent = offlineService.getDownloadedCount() > 0;
-      debugPrint(
-          '[Auth] State: authenticating → serverUnreachable (offlineContent=$_hasOfflineContent)');
       _state = AuthState.serverUnreachable;
     }
+    notifyListeners();
+    if (stillPinging != null) {
+      unawaited(_useLateAnswer(stillPinging, targetConfig));
+    }
+  }
+
+  /// Records a successful ping. False if the profile changed meanwhile.
+  Future<bool> _onServerReached(
+      PingResult pingResult, ServerConfig? targetConfig) async {
+    if (_config != null) {
+      final updatedConfig = _config!.copyWith(
+        serverType: pingResult.serverType,
+        serverVersion: pingResult.serverVersion,
+      );
+      if (updatedConfig.serverType != _config!.serverType ||
+          updatedConfig.serverVersion != _config!.serverVersion) {
+        _config = updatedConfig;
+        await _storageService.saveServerConfig(updatedConfig);
+      }
+    }
+    _state = AuthState.authenticated;
+
+    final offlineService = OfflineService();
+    await offlineService.initialize();
+    if (_config != targetConfig) return false;
+    offlineService.flushPendingScrobbles(_subsonicService).catchError(
+          (e) => debugPrint('Error flushing pending scrobbles: $e'),
+        );
+    return true;
+  }
+
+  /// A ping that timed out is often from a server that is slow to wake (a
+  /// sleeping disk, a VPN handshake), not one that is down, and it keeps
+  /// running. If it succeeds while "Cannot reach server" is still showing for
+  /// the same profile, connect then.
+  Future<void> _useLateAnswer(
+      Future<PingResult> ping, ServerConfig? targetConfig) async {
+    final PingResult result;
+    try {
+      result = await ping;
+    } catch (_) {
+      return;
+    }
+    if (!result.success ||
+        _config != targetConfig ||
+        _state != AuthState.serverUnreachable) {
+      return;
+    }
+    if (!await _onServerReached(result, targetConfig)) return;
     notifyListeners();
   }
 
@@ -140,13 +223,10 @@ class AuthProvider extends ChangeNotifier {
     String? lanUrl,
     String serverFamily = 'subsonic',
   }) async {
-    debugPrint(
-        '[Auth] login: user=$username server=$serverUrl family=$serverFamily');
     _state = AuthState.authenticating;
     _error = null;
     notifyListeners();
 
-    // Modern music player design
     if (serverFamily == 'youtube') {
       serverUrl = 'https://music.youtube.com';
       if (username.isEmpty) username = 'Web Stream';
@@ -158,23 +238,24 @@ class AuthProvider extends ChangeNotifier {
     String? jellyfinUserId;
 
     if (isJellyfin) {
-      final tmpConfig = ServerConfig(
+      final tempConfig = ServerConfig(
         serverUrl: serverUrl,
         username: username,
         password: password,
         allowSelfSignedCertificates: allowSelfSignedCertificates,
         serverFamily: 'jellyfin',
       );
-      final jf = JellyfinService()..configure(tmpConfig);
-      final authResp = await jf.authenticate(username, password);
-      if (authResp == null) {
+      final jellyfinService = JellyfinService()..configure(tempConfig);
+      final authResponse =
+          await jellyfinService.authenticate(username, password);
+      if (authResponse == null) {
         _error = 'Jellyfin authentication failed. Check your credentials.';
         _state = AuthState.error;
         notifyListeners();
         return false;
       }
-      jellyfinToken = authResp['AccessToken'] as String?;
-      final user = authResp['User'] as Map<String, dynamic>?;
+      jellyfinToken = authResponse['AccessToken'] as String?;
+      final user = authResponse['User'] as Map<String, dynamic>?;
       jellyfinUserId = user?['Id'] as String?;
       if (jellyfinToken == null || jellyfinUserId == null) {
         _error = 'Jellyfin returned an unexpected response.';
@@ -205,9 +286,6 @@ class AuthProvider extends ChangeNotifier {
     try {
       final pingResult = await _subsonicService.pingWithError();
       if (pingResult.success) {
-        debugPrint(
-            '[Auth] Login OK — type=${pingResult.serverType} version=${pingResult.serverVersion}');
-        debugPrint('[Auth] State: authenticating → authenticated');
         final updatedConfig = config.copyWith(
           serverType: pingResult.serverType,
           serverVersion: pingResult.serverVersion,
@@ -233,16 +311,12 @@ class AuthProvider extends ChangeNotifier {
       } else {
         _error =
             _formatError(pingResult.error ?? 'Failed to connect to server');
-        debugPrint('[Auth] Login failed: $_error');
-        debugPrint('[Auth] State: authenticating → error');
         _state = AuthState.error;
         notifyListeners();
         return false;
       }
     } catch (e) {
       _error = _formatError(e);
-      debugPrint('[Auth] Login exception: $e');
-      debugPrint('[Auth] State: authenticating → error (formatted: $_error)');
       _state = AuthState.error;
       notifyListeners();
       return false;
@@ -250,44 +324,51 @@ class AuthProvider extends ChangeNotifier {
   }
 
   String _formatError(dynamic error) {
-    final errorStr = error.toString();
-    if (errorStr.contains('SocketException') ||
-        errorStr.contains('Connection refused') ||
-        errorStr.contains('Connection failed') ||
-        errorStr.contains('connection errored') ||
-        errorStr.contains('Cannot connect')) {
+    final errorString = error.toString();
+    if (errorString.contains('SocketException') ||
+        errorString.contains('Connection refused') ||
+        errorString.contains('Connection failed') ||
+        errorString.contains('connection errored') ||
+        errorString.contains('Cannot connect')) {
       return 'Cannot connect to server. Check the URL and your internet connection.';
-    } else if (errorStr.contains('TlsException') ||
-        errorStr.contains('CERT_') ||
-        errorStr.contains('certificate') ||
-        errorStr.contains('Client Certificate')) {
-      return 'Certificate or TLS error. Check your custom CA or client certificate file and password.';
-    } else if (errorStr.contains('HandshakeException') ||
-        errorStr.contains('CERTIFICATE_VERIFY_FAILED') ||
-        errorStr.contains('SSL certificate')) {
-      return 'SSL certificate error. Enable "Allow Self-Signed Certificates" for custom CA servers.';
-    } else if (errorStr.contains('TimeoutException') ||
-        errorStr.contains('timed out')) {
-      return 'Connection timed out. Check your server URL.';
-    } else if (errorStr.contains('FormatException')) {
-      return 'Invalid server URL format.';
-    } else if (errorStr.contains('401') ||
-        errorStr.contains('Unauthorized') ||
-        errorStr.contains('Invalid username or password')) {
-      return 'Invalid username or password.';
-    } else if (errorStr.contains('404') ||
-        errorStr.contains('Not Found') ||
-        errorStr.contains('Server not found')) {
-      return 'Server not found. Check your URL path.';
-    } else {
-      return errorStr
-          .replaceAll('Exception:', '')
-          .replaceAll('Network error:', '')
-          .replaceAll(
-              'This indicates an error which most likely cannot be solved by the library.',
-              '')
-          .trim();
     }
+    if (errorString.contains('TlsException') ||
+        errorString.contains('CERT_') ||
+        errorString.contains('certificate') ||
+        errorString.contains('Client Certificate')) {
+      return 'Certificate or TLS error. Check your custom CA or client certificate file and password.';
+    }
+    if (errorString.contains('HandshakeException') ||
+        errorString.contains('CERTIFICATE_VERIFY_FAILED') ||
+        errorString.contains('SSL certificate')) {
+      return 'SSL certificate error. Enable "Allow Self-Signed Certificates" for custom CA servers.';
+    }
+    if (errorString.contains('TimeoutException') ||
+        errorString.contains('timed out')) {
+      return 'Connection timed out. Check your server URL.';
+    }
+    if (errorString.contains('FormatException')) {
+      return 'Invalid server URL format.';
+    }
+    if (errorString.contains('401') ||
+        errorString.contains('Unauthorized') ||
+        errorString.contains('Invalid username or password')) {
+      return 'Invalid username or password.';
+    }
+    if (errorString.contains('404') ||
+        errorString.contains('Not Found') ||
+        errorString.contains('Server not found')) {
+      return 'Server not found. Check your URL path.';
+    }
+
+    return errorString
+        .replaceAll('Exception:', '')
+        .replaceAll('Network error:', '')
+        .replaceAll(
+          'This indicates an error which most likely cannot be solved by the library.',
+          '',
+        )
+        .trim();
   }
 
   Future<void> setLocalOnlyMode(bool enabled) async {
@@ -307,8 +388,6 @@ class AuthProvider extends ChangeNotifier {
     }
     notifyListeners();
   }
-
-  bool get isLocalOnlyMode => _config?.serverType == 'local';
 
   Future<List<ServerConfig>> getSavedProfiles() =>
       _storageService.getSavedProfiles();
@@ -342,7 +421,6 @@ class AuthProvider extends ChangeNotifier {
 
   Future<bool> connectYtStream() async {
     if (!kIsWeb && Platform.isIOS) {
-      debugPrint('[Auth] YT Stream is disabled on iOS');
       return false;
     }
     return await login(

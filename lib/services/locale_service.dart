@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:musly/l10n/app_localizations.dart';
@@ -12,7 +13,6 @@ class LocaleService extends ChangeNotifier {
 
   TranslationOtaService get otaService => _otaService;
 
-  /// Comprehensive dictionary of native language names with English labels.
   static const Map<String, String> _languageNames = {
     'en': 'English',
     'sq': 'Shqip (Albanian)',
@@ -81,7 +81,6 @@ class LocaleService extends ChangeNotifier {
     'zh_HK': '繁體中文 (Hong Kong)',
   };
 
-  /// Flag emojis corresponding to language/locale codes.
   static const Map<String, String> _flagMap = {
     'en': '🇬🇧',
     'sq': '🇦🇱',
@@ -148,12 +147,11 @@ class LocaleService extends ChangeNotifier {
     'zh': '🇨🇳',
   };
 
-  /// Returns all languages supported by the app (dynamically combining compiled locales + OTA discovered locales).
-  /// Any new language added on Crowdin will automatically show up here.
   static Map<String, String> get supportedLanguages {
     final Map<String, String> result = {};
     final preferredOrder = ['en', 'sq', 'it'];
-    final allSupportedCodes = AppLocalizations.supportedLocales.map((l) => l.languageCode).toSet();
+    final allSupportedCodes =
+        AppLocalizations.supportedLocales.map((l) => l.languageCode).toSet();
     allSupportedCodes.addAll(TranslationOtaService().discoveredLocales);
 
     for (final code in preferredOrder) {
@@ -176,12 +174,21 @@ class LocaleService extends ChangeNotifier {
     if (localeCode != null) {
       _currentLocale = Locale(localeCode);
     }
-    
-    // Initialize OTA local cache
-    await _otaService.init(_currentLocale?.languageCode ?? 'en');
+
+    // Attempt to detect system locale if none is explicitly saved
+    String fallbackCode = 'en';
+    if (_currentLocale == null) {
+      try {
+        final systemLocale = Platform.localeName.split('_')[0];
+        if (supportedLanguages.containsKey(systemLocale)) {
+          fallbackCode = systemLocale;
+        }
+      } catch (_) {}
+    }
+
+    await _otaService.init(_currentLocale?.languageCode ?? fallbackCode);
     notifyListeners();
 
-    // Check for updates in background (non-blocking)
     syncOtaTranslations(force: false);
   }
 
@@ -202,11 +209,9 @@ class LocaleService extends ChangeNotifier {
       );
     }
 
-    // Sync OTA in background for newly selected locale
     syncOtaTranslations(force: false);
   }
 
-  /// Sync translations Over-The-Air from GitHub/Crowdin live
   Future<bool> syncOtaTranslations({bool force = false}) async {
     final activeCode = _currentLocale?.languageCode ?? 'en';
     final updated = await _otaService.syncTranslations(
@@ -219,8 +224,46 @@ class LocaleService extends ChangeNotifier {
     return updated;
   }
 
+  static const Map<String, int> translationPercentages = {
+    'en': 100,
+    'it': 90,
+    'es': 46,
+    'fr': 46,
+    'pt': 46,
+    'ru': 46,
+    'sv': 45,
+    'zh': 40,
+    'de': 36,
+    'sq': 21,
+    'ro': 10,
+    'az': 1,
+    'ar': 0,
+    'bn': 0,
+    'da': 0,
+    'el': 0,
+    'fi': 0,
+    'ga': 0,
+    'hi': 0,
+    'id': 0,
+    'nl': 0,
+    'no': 0,
+    'pl': 0,
+    'te': 0,
+    'tr': 0,
+    'uk': 0,
+    'vi': 0,
+  };
+
+  static int getCompletionPercentage(String languageCode) {
+    return TranslationOtaService().getCompletionPercentage(languageCode) ??
+        translationPercentages[languageCode] ??
+        0;
+  }
+
   String getLanguageName(String languageCode) {
-    return supportedLanguages[languageCode] ?? _languageNames[languageCode] ?? languageCode.toUpperCase();
+    return supportedLanguages[languageCode] ??
+        _languageNames[languageCode] ??
+        languageCode.toUpperCase();
   }
 
   static String getFlagEmoji(String languageCode) {

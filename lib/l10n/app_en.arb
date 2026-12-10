@@ -659,6 +659,9 @@
   "liveSearchSection": "Search",
   "liveSearch": "Live Search",
   "liveSearchSubtitle": "Update results as you type instead of showing a dropdown",
+  "homeSection": "Home",
+  "showFavoritePlaylistsOnHome": "Favorite playlists on Home",
+  "showFavoritePlaylistsOnHomeSubtitle": "Show each favorite playlist as its own row at the top of the Home screen",
   "categoryMadeForYou": "Made For You",
   "categoryNewReleases": "New Releases",
   "categoryTopRated": "Top Rated",
@@ -1219,6 +1222,50 @@
   "createPlaylist": "Create playlist",
   "@createPlaylist": {
     "description": "Tooltip/label for the create-playlist button in the sidebar library header"
+  },
+  "importPlaylist": "Import Playlist",
+  "@importPlaylist": {
+    "description": "Label for importing a playlist from Spotify or YouTube Music"
+  },
+  "importPlaylistSubtitle": "Import from Spotify or YouTube Music (no login)",
+  "@importPlaylistSubtitle": {
+    "description": "Subtitle for the import playlist option"
+  },
+  "checkForUpdates": "Check for updates",
+  "@checkForUpdates": {
+    "description": "Label for checking app updates"
+  },
+  "checkingForUpdates": "Checking for updates...",
+  "@checkingForUpdates": {
+    "description": "Message shown while checking for updates"
+  },
+  "appUpToDate": "Musly is up to date",
+  "@appUpToDate": {
+    "description": "Message shown when app is on the latest version"
+  },
+  "updateAvailable": "Update available",
+  "@updateAvailable": {
+    "description": "Title when an update is available"
+  },
+  "updateNow": "Update now",
+  "@updateNow": {
+    "description": "Button to start update"
+  },
+  "downloadingUpdate": "Downloading update...",
+  "@downloadingUpdate": {
+    "description": "Progress message while downloading update"
+  },
+  "openOnGitHub": "Open on GitHub",
+  "@openOnGitHub": {
+    "description": "Button to open release on GitHub"
+  },
+  "skipThisVersion": "Skip this version",
+  "@skipThisVersion": {
+    "description": "Button to skip the current update version"
+  },
+  "updateDownloaded": "Download complete. Starting installation...",
+  "@updateDownloaded": {
+    "description": "Message shown when update download finishes"
   },
   "likedSongsSidebar": "Liked Songs",
   "@likedSongsSidebar": {
@@ -2302,6 +2349,119 @@
   "@lyricsGlowEffectSubtitle": {
     "description": "Subtitle for active lyric line glow effect toggle"
   },
+  "lyricsKeepScreenOn": "Keep Screen On",
+  "@lyricsKeepScreenOn": {
+    "description": "Toggle to keep the screen on while viewing lyrics"
+  },
+  "lyricsKeepScreenOnSubtitle": "Prevent the screen from turning off while reading lyrics",
+  "@lyricsKeepScreenOnSubtitle": {
+    "description": "Subtitle for keep screen on while viewing lyrics toggle"
+  },
+  "lyricsTranslation": "Translate Lyrics",
+  "@lyricsTranslation": {
+    "description": "Toggle for inline translated lyrics"
+  },
+  "lyricsTranslationSubtitle": "Display line-by-line translation below original lyrics",
+  "@lyricsTranslationSubtitle": {
+    "description": "Subtitle for inline translated lyrics toggle"
+  },
+  "lyricsTranslationLanguage": "Translation Language",
+  "@lyricsTranslationLanguage": {
+    "description": "Target language for lyrics translation"
+  },
+  "translatingLyrics": "Translating lyrics...",
+  "@translatingLyrics": {
+    "description": "Status text while translating lyrics"
+  },
+  "translateLyricsTooltip": "Toggle lyrics translation",
+  "@translateLyricsTooltip": {
+    "description": "Tooltip for toggling lyrics translation"
+  },
+  "lidarrDiscoverySection": "LIDARR & MUSIC DISCOVERY",
+  "@lidarrDiscoverySection": {
+    "description": "Section title for Lidarr and music discovery settings"
+  },
+  "enableLidarr": "Enable Lidarr Integration",
+  "@enableLidarr": {
+    "description": "Toggle to enable Lidarr integration"
+  },
+  "lidarrSubtitle": "Search, monitor, and dispatch album downloads with your Lidarr instance",
+  "@lidarrSubtitle": {
+    "description": "Subtitle for Lidarr integration toggle"
+  },
+  "lidarrHost": "Lidarr Server URL",
+  "@lidarrHost": {
+    "description": "Label for Lidarr host URL setting"
+  },
+  "lidarrApiKey": "Lidarr API Key",
+  "@lidarrApiKey": {
+    "description": "Label for Lidarr API key setting"
+  },
+  "lidarrQualityProfile": "Quality Profile",
+  "@lidarrQualityProfile": {
+    "description": "Label for Lidarr quality profile setting"
+  },
+  "lidarrRootFolder": "Root Music Folder",
+  "@lidarrRootFolder": {
+    "description": "Label for Lidarr root folder setting"
+  },
+  "testConnection": "Test Connection",
+  "@testConnection": {
+    "description": "Button to test server connection"
+  },
+  "testingConnection": "Testing connection...",
+  "@testingConnection": {
+    "description": "Status text while testing connection"
+  },
+  "connectionSuccess": "Connected successfully! (v{version})",
+  "@connectionSuccess": {
+    "description": "Success message for server connection",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "connectionFailed": "Connection failed",
+  "@connectionFailed": {
+    "description": "Error message when connection test fails"
+  },
+  "discoverSimilar": "Music Discovery",
+  "@discoverSimilar": {
+    "description": "Label for music discovery and recommendation feature"
+  },
+  "discoverSimilarSubtitle": "Discover similar artists and releases via ListenBrainz",
+  "@discoverSimilarSubtitle": {
+    "description": "Subtitle for music discovery feature"
+  },
+  "searchOnline": "Online Discovery",
+  "@searchOnline": {
+    "description": "Label for searching online music discovery"
+  },
+  "sendToLidarr": "Send to Lidarr",
+  "@sendToLidarr": {
+    "description": "Button to send an album to Lidarr"
+  },
+  "sentToLidarr": "Added to Lidarr! Starting search...",
+  "@sentToLidarr": {
+    "description": "Notification when album is added to Lidarr"
+  },
+  "failedToSendToLidarr": "Failed to add to Lidarr",
+  "@failedToSendToLidarr": {
+    "description": "Error when adding album to Lidarr fails"
+  },
+  "similarArtists": "Similar Artists",
+  "@similarArtists": {
+    "description": "Header for similar artists section"
+  },
+  "recommendedReleases": "Recommended Releases",
+  "@recommendedReleases": {
+    "description": "Header for recommended releases section"
+  },
+  "noReleasesFound": "No releases found",
+  "@noReleasesFound": {
+    "description": "Empty state when no releases are found"
+  },
   "hideWindowTitlebar": "Hide Window Titlebar / Decorations",
   "@hideWindowTitlebar": {
     "description": "Toggle to hide native desktop window titlebar"
@@ -3383,5 +3543,463 @@
   "noLyricsFound": "No lyrics available",
   "@noLyricsFound": {
     "description": "Empty state message when no lyrics are available"
+  },
+  "dynamicColor": "Material You (Dynamic Color)",
+  "@dynamicColor": {
+    "description": "Material You wallpaper dynamic color option"
+  },
+  "muslyPlayback": "Musly Playback",
+  "@muslyPlayback": {
+    "description": "Musly Playback / Wrapped title"
+  },
+  "wrappedSeasonal": "Musly Playback is Seasonal",
+  "@wrappedSeasonal": {
+    "description": "Musly Playback seasonal dialog header"
+  },
+  "muslyPlaybackAnnual": "Musly Playback",
+  "@muslyPlaybackAnnual": {
+    "description": "Musly Playback annual title in settings"
+  },
+  "muslyPlaybackAnnualSubtitle": "Your annual Year-in-Review unlocks automatically every year between late November and mid-January.\n\nKeep listening to music to expand your sonic universe!",
+  "@muslyPlaybackAnnualSubtitle": {
+    "description": "Musly Playback annual subtitle in settings"
+  },
+  "muslyPlaybackDev": "Playback Preview (Test Mode)",
+  "@muslyPlaybackDev": {
+    "description": "Playback preview in debug mode"
+  },
+  "muslyPlaybackDevSubtitle": "Explore your Year-in-Review preview directly without waiting for November",
+  "@muslyPlaybackDevSubtitle": {
+    "description": "Playback preview subtitle"
+  },
+  "synthesizingUniverse": "Synthesizing your listening universe",
+  "@synthesizingUniverse": {
+    "description": "Wrapped loading subtitle"
+  },
+  "drumroll": "DRUMROLL...",
+  "@drumroll": {
+    "description": "Suspense countdown badge"
+  },
+  "readyToDiscoverTopSong": "Ready to discover\nyour #1 song?",
+  "@readyToDiscoverTopSong": {
+    "description": "Suspense countdown title"
+  },
+  "getReadyForBeatDrop": "Get ready for the beat drop...",
+  "@getReadyForBeatDrop": {
+    "description": "Suspense countdown subtitle"
+  },
+  "yourYearInSound": "Your {year}\nin Sound",
+  "@yourYearInSound": {
+    "description": "Wrapped intro slide title with year",
+    "placeholders": {
+      "year": {
+        "type": "int"
+      }
+    }
+  },
+  "yourYearInSoundSubtitle": "You explored sonic depths, relived moments, and built memories through music.",
+  "@yourYearInSoundSubtitle": {
+    "description": "Wrapped intro slide subtitle"
+  },
+  "tapToBegin": "Tap to begin",
+  "@tapToBegin": {
+    "description": "Wrapped intro tap to begin button"
+  },
+  "minutesListened": "MINUTES LISTENED",
+  "@minutesListened": {
+    "description": "Wrapped minutes slide header"
+  },
+  "totalHours": "Total hours",
+  "@totalHours": {
+    "description": "Wrapped total hours metric"
+  },
+  "uniqueTracks": "Unique tracks",
+  "@uniqueTracks": {
+    "description": "Wrapped unique tracks metric"
+  },
+  "artists": "Artists",
+  "@artists": {
+    "description": "Wrapped artists metric label"
+  },
+  "yourMusicalChronotype": "YOUR MUSICAL CHRONOTYPE",
+  "@yourMusicalChronotype": {
+    "description": "Wrapped chronotype slide header"
+  },
+  "genreGalaxy": "GENRE GALAXY",
+  "@genreGalaxy": {
+    "description": "Wrapped genre slide header"
+  },
+  "soundsThatGuidedYou": "The sounds that guided you",
+  "@soundsThatGuidedYou": {
+    "description": "Wrapped genre slide title"
+  },
+  "topSongsHeader": "TOP SONGS",
+  "@topSongsHeader": {
+    "description": "Wrapped top songs slide header"
+  },
+  "nowPlayingHeader": "NOW PLAYING",
+  "@nowPlayingHeader": {
+    "description": "Wrapped now playing badge"
+  },
+  "yourMostListenedSongs": "Your most listened songs",
+  "@yourMostListenedSongs": {
+    "description": "Wrapped top songs title"
+  },
+  "topArtistsHeader": "TOP ARTISTS",
+  "@topArtistsHeader": {
+    "description": "Wrapped top artists header"
+  },
+  "yourMusicalAnchors": "Your musical anchors",
+  "@yourMusicalAnchors": {
+    "description": "Wrapped top artists title"
+  },
+  "yourListeningPersonality": "YOUR LISTENING PERSONALITY",
+  "@yourListeningPersonality": {
+    "description": "Wrapped personality slide header"
+  },
+  "muslyPlaybackHeader": "MUSLY PLAYBACK",
+  "@muslyPlaybackHeader": {
+    "description": "Wrapped summary card header"
+  },
+  "topSongBadge": "Song #1",
+  "@topSongBadge": {
+    "description": "Wrapped top song badge in summary"
+  },
+  "minutes": "Minutes",
+  "@minutes": {
+    "description": "Minutes metric label"
+  },
+  "topArtistMetric": "Top Artist",
+  "@topArtistMetric": {
+    "description": "Top artist metric label"
+  },
+  "genreMetric": "Genre",
+  "@genreMetric": {
+    "description": "Genre metric label"
+  },
+  "playYourTopSongs": "Play Your Top Songs",
+  "@playYourTopSongs": {
+    "description": "Wrapped summary card play button"
+  },
+  "yourYearInReviewIsReady": "Your Year in Review is ready!",
+  "@yourYearInReviewIsReady": {
+    "description": "Wrapped home banner subtitle"
+  },
+  "playsCount": "{count, plural, =1{1 play} other{{count} plays}}",
+  "@playsCount": {
+    "description": "Song play count",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chronotypeMidnightWanderer": "Midnight Wanderer 🌙",
+  "@chronotypeMidnightWanderer": {
+    "description": "Chronotype name for night listener"
+  },
+  "chronotypeMidnightWandererDesc": "Your deepest music moments unfold late at night when the world is quiet.",
+  "@chronotypeMidnightWandererDesc": {
+    "description": "Chronotype description for night listener"
+  },
+  "chronotypeSunriseHarmonizer": "Sunrise Harmonizer ☀️",
+  "@chronotypeSunriseHarmonizer": {
+    "description": "Chronotype name for morning listener"
+  },
+  "chronotypeSunriseHarmonizerDesc": "You kickstart every morning with rhythm, setting the soundtrack for the entire day.",
+  "@chronotypeSunriseHarmonizerDesc": {
+    "description": "Chronotype description for morning listener"
+  },
+  "chronotypeAfternoonFlow": "Afternoon Flow ⚡",
+  "@chronotypeAfternoonFlow": {
+    "description": "Chronotype name for afternoon listener"
+  },
+  "chronotypeAfternoonFlowDesc": "Midday is your prime listening peak, powering through your momentum with high-energy sound.",
+  "@chronotypeAfternoonFlowDesc": {
+    "description": "Chronotype description for afternoon listener"
+  },
+  "chronotypeTwilightLounger": "Twilight Lounger 🌆",
+  "@chronotypeTwilightLounger": {
+    "description": "Chronotype name for evening listener"
+  },
+  "chronotypeTwilightLoungerDesc": "Evenings are made for unwinding and losing yourself in immersive album journeys.",
+  "@chronotypeTwilightLoungerDesc": {
+    "description": "Chronotype description for evening listener"
+  },
+  "archetypeLuminary": "The Luminary",
+  "@archetypeLuminary": {
+    "description": "Archetype title for Luminary"
+  },
+  "archetypeLuminaryBadge": "SONIC EXPLORER",
+  "@archetypeLuminaryBadge": {
+    "description": "Archetype badge for Luminary"
+  },
+  "archetypeLuminaryDesc": "You shine light on diverse genres and constantly seek out fresh musical horizons.",
+  "@archetypeLuminaryDesc": {
+    "description": "Archetype description for Luminary"
+  },
+  "archetypeLuminaryTrait1": "Eclectic Taste",
+  "@archetypeLuminaryTrait1": {
+    "description": "Archetype trait"
+  },
+  "archetypeLuminaryTrait2": "Genre Fluid",
+  "@archetypeLuminaryTrait2": {
+    "description": "Archetype trait"
+  },
+  "archetypeLuminaryTrait3": "High Discovery",
+  "@archetypeLuminaryTrait3": {
+    "description": "Archetype trait"
+  },
+  "archetypeDevotee": "The Devotee",
+  "@archetypeDevotee": {
+    "description": "Archetype title for Devotee"
+  },
+  "archetypeDevoteeBadge": "SUPERFAN",
+  "@archetypeDevoteeBadge": {
+    "description": "Archetype badge for Devotee"
+  },
+  "archetypeDevoteeDesc": "When you love an artist or album, you listen on repeat with unmatched dedication.",
+  "@archetypeDevoteeDesc": {
+    "description": "Archetype description for Devotee"
+  },
+  "archetypeDevoteeTrait1": "Deep Loyalty",
+  "@archetypeDevoteeTrait1": {
+    "description": "Archetype trait"
+  },
+  "archetypeDevoteeTrait2": "Album Listener",
+  "@archetypeDevoteeTrait2": {
+    "description": "Archetype trait"
+  },
+  "archetypeDevoteeTrait3": "Emotional Bond",
+  "@archetypeDevoteeTrait3": {
+    "description": "Archetype trait"
+  },
+  "archetypeNightOwl": "The Night Owl",
+  "@archetypeNightOwl": {
+    "description": "Archetype title for Night Owl"
+  },
+  "archetypeNightOwlBadge": "NOCTURNAL VIBES",
+  "@archetypeNightOwlBadge": {
+    "description": "Archetype badge for Night Owl"
+  },
+  "archetypeNightOwlDesc": "Your soul belongs to midnight soundscapes, atmospheric chords, and starry listening sessions.",
+  "@archetypeNightOwlDesc": {
+    "description": "Archetype description for Night Owl"
+  },
+  "archetypeNightOwlTrait1": "Atmospheric",
+  "@archetypeNightOwlTrait1": {
+    "description": "Archetype trait"
+  },
+  "archetypeNightOwlTrait2": "Introspective",
+  "@archetypeNightOwlTrait2": {
+    "description": "Archetype trait"
+  },
+  "archetypeNightOwlTrait3": "Late-Night Flow",
+  "@archetypeNightOwlTrait3": {
+    "description": "Archetype trait"
+  },
+  "archetypeSunrise": "The Sunrise Harmonizer",
+  "@archetypeSunrise": {
+    "description": "Archetype title for Sunrise Harmonizer"
+  },
+  "archetypeSunriseBadge": "ENERGY CATALYST",
+  "@archetypeSunriseBadge": {
+    "description": "Archetype badge for Sunrise Harmonizer"
+  },
+  "archetypeSunriseDesc": "You wake up the world with high vibrations and let optimistic melodies spark your day.",
+  "@archetypeSunriseDesc": {
+    "description": "Archetype description for Sunrise Harmonizer"
+  },
+  "archetypeSunriseTrait1": "Uplifting",
+  "@archetypeSunriseTrait1": {
+    "description": "Archetype trait"
+  },
+  "archetypeSunriseTrait2": "Morning Energy",
+  "@archetypeSunriseTrait2": {
+    "description": "Archetype trait"
+  },
+  "archetypeSunriseTrait3": "Rhythmic Drive",
+  "@archetypeSunriseTrait3": {
+    "description": "Archetype trait"
+  },
+  "archetypeAlchemist": "The Sonic Alchemist",
+  "@archetypeAlchemist": {
+    "description": "Archetype title for Sonic Alchemist"
+  },
+  "archetypeAlchemistBadge": "VIBE CURATOR",
+  "@archetypeAlchemistBadge": {
+    "description": "Archetype badge for Sonic Alchemist"
+  },
+  "archetypeAlchemistDesc": "You transmute everyday moments into cinematic experiences with perfectly curated soundtracks.",
+  "@archetypeAlchemistDesc": {
+    "description": "Archetype description for Sonic Alchemist"
+  },
+  "archetypeAlchemistTrait1": "Curator Instinct",
+  "@archetypeAlchemistTrait1": {
+    "description": "Archetype trait"
+  },
+  "archetypeAlchemistTrait2": "Cinematic Vibe",
+  "@archetypeAlchemistTrait2": {
+    "description": "Archetype trait"
+  },
+  "archetypeAlchemistTrait3": "Mood Master",
+  "@archetypeAlchemistTrait3": {
+    "description": "Archetype trait"
+  },
+  "percentileTop05": "Top 0.5% Global Listener",
+  "@percentileTop05": {
+    "description": "Percentile badge"
+  },
+  "percentileTop1": "Top 1% Global Listener",
+  "@percentileTop1": {
+    "description": "Percentile badge"
+  },
+  "percentileTop5": "Top 5% Global Listener",
+  "@percentileTop5": {
+    "description": "Percentile badge"
+  },
+  "percentileTop10": "Top 10% Global Listener",
+  "@percentileTop10": {
+    "description": "Percentile badge"
+  },
+  "percentileTopAficionado": "Top Music Aficionado",
+  "@percentileTopAficionado": {
+    "description": "Percentile badge"
+  },
+  "superfanBadge01": "Top 0.1% Superfan",
+  "@superfanBadge01": {
+    "description": "Superfan badge"
+  },
+  "superfanBadge1": "Top 1% Fan",
+  "@superfanBadge1": {
+    "description": "Fan badge"
+  },
+  "superfanBadge5": "Top 5% Fan",
+  "@superfanBadge5": {
+    "description": "Fan badge"
+  },
+  "tabAndroidAuto": "Android Auto",
+  "androidAutoNotSupported": "Android Auto is not supported on this device.",
+  "androidAutoCategories": "Categories",
+  "androidAutoPerformance": "Performance",
+  "androidAutoShowRecent": "Show Recent",
+  "androidAutoShowFavorites": "Show Favorites",
+  "androidAutoShowAlbums": "Show Albums",
+  "androidAutoShowArtists": "Show Artists",
+  "androidAutoShowPlaylists": "Show Playlists",
+  "androidAutoShowGenres": "Show Genres",
+  "androidAutoShowRadio": "Show Radio",
+  "androidAutoShowDownloads": "Show Downloads",
+  "androidAutoMaxItems": "Item Limit",
+  "androidAutoMaxItemsDesc": "Maximum number of items to load per category",
+  "androidAutoNowPlaying": "Now Playing",
+  "androidAutoRecent": "Recent",
+  "androidAutoFavorites": "Favorites",
+  "androidAutoAlbums": "Albums",
+  "androidAutoArtists": "Artists",
+  "androidAutoPlaylists": "Playlists",
+  "androidAutoGenres": "Genres",
+  "androidAutoRadio": "Radio",
+  "androidAutoDownloads": "Downloads",
+  "androidAutoShuffle": "Shuffle",
+  "androidAutoQueue": "Queue",
+  "androidAutoEmptyFavorites": "No favorite songs",
+  "androidAutoEmptyRadio": "No radio stations configured",
+  "androidAutoEmptyDownloads": "No downloaded songs",
+  "androidAutoLoading": "Loading…",
+  "androidAutoOnlineStream": "Online Stream",
+  "androidAutoServerSection": "Server",
+  "androidAutoDefaultServer": "Default Server",
+  "androidAutoDefaultServerDesc": "Select which server to use when you start Android Auto",
+  "androidAutoUseActiveServer": "Use app's active server",
+  "desktopOverlaySection": "Desktop Overlay",
+  "@desktopOverlaySection": {
+    "description": "Settings section header for desktop overlay recommendation"
+  },
+  "spotverlayTitle": "Spotverlay",
+  "@spotverlayTitle": {
+    "description": "Title for Spotverlay desktop overlay"
+  },
+  "spotverlayDescription": "If you want a beautiful and lightweight \"Made for Musly\" overlay, you can use Spotverlay (https://github.com/dddevid/Spotverlay)",
+  "@spotverlayDescription": {
+    "description": "Message recommending Spotverlay desktop overlay for Musly"
+  },
+  "removeFromQueue": "Remove from queue",
+  "@removeFromQueue": {
+    "description": "Tooltip and action to remove a song from the playback queue"
+  },
+  "generateMoreSongs": "Generate more songs",
+  "@generateMoreSongs": {
+    "description": "Button to generate and queue similar songs when queue is low"
+  },
+  "generatingSimilarSongs": "Finding similar songs…",
+  "@generatingSimilarSongs": {
+    "description": "Loading state message when searching and adding similar songs"
+  },
+  "similarSongsAdded": "{count, plural, =1{1 similar song added to queue} other{{count} similar songs added to queue}}",
+  "@similarSongsAdded": {
+    "description": "Notification when similar songs are added to the queue",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "20"
+      }
+    }
+  },
+  "noSimilarSongsFound": "No similar songs found",
+  "@noSimilarSongsFound": {
+    "description": "Notification when no similar songs could be found"
+  },
+  "downloadQuality": "Download Quality",
+  "@downloadQuality": {
+    "description": "Label for choosing audio quality for offline downloads"
+  },
+  "downloadQualitySubtitle": "Audio quality for downloaded songs",
+  "@downloadQualitySubtitle": {
+    "description": "Subtitle describing the download quality setting"
+  },
+  "visualizerSection": "Music Visualizer",
+  "@visualizerSection": {
+    "description": "Header for visualizer section in display settings"
+  },
+  "visualizerEnable": "Music Visualizer",
+  "@visualizerEnable": {
+    "description": "Toggle to enable music visualizer in Now Playing"
+  },
+  "visualizerEnableSubtitle": "Show real-time audio visualization in Now Playing",
+  "@visualizerEnableSubtitle": {
+    "description": "Subtitle for music visualizer toggle"
+  },
+  "visualizerStyle": "Visualizer Style",
+  "@visualizerStyle": {
+    "description": "Label for visualizer style selector"
+  },
+  "visualizerStyleBars": "Spectrum Bars",
+  "@visualizerStyleBars": {
+    "description": "Spectrum bars visualizer style"
+  },
+  "visualizerStyleWave": "Waveform",
+  "@visualizerStyleWave": {
+    "description": "Waveform visualizer style"
+  },
+  "visualizerStyleCircle": "Radial Ring",
+  "@visualizerStyleCircle": {
+    "description": "Radial ring visualizer style"
+  },
+  "visualizerColorMode": "Visualizer Colors",
+  "@visualizerColorMode": {
+    "description": "Label for visualizer color mode selector"
+  },
+  "visualizerColorAccent": "Accent Color",
+  "@visualizerColorAccent": {
+    "description": "Use app accent color for visualizer"
+  },
+  "visualizerColorArtwork": "Album Artwork Palette",
+  "@visualizerColorArtwork": {
+    "description": "Use dynamic colors extracted from album artwork"
+  },
+  "visualizerColorRainbow": "Rainbow Spectrum",
+  "@visualizerColorRainbow": {
+    "description": "Rainbow gradient for visualizer"
   }
 }

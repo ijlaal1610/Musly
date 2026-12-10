@@ -1,4 +1,3 @@
-
 library;
 
 import 'dart:async';
@@ -9,11 +8,11 @@ import 'package:flutter/widgets.dart';
 
 class UpnpDevice {
   final String friendlyName;
-  final String location; 
+  final String location;
   final String manufacturer;
   final String modelName;
-  final String avTransportUrl; 
-  final String? renderingControlUrl; 
+  final String avTransportUrl;
+  final String? renderingControlUrl;
 
   const UpnpDevice({
     required this.friendlyName,
@@ -29,14 +28,16 @@ class UpnpDevice {
 }
 
 class UpnpPlaybackState {
-  final String transportState; 
+  final String transportState;
   final Duration position;
   final Duration duration;
+  final String? trackUri;
 
   const UpnpPlaybackState({
     required this.transportState,
     required this.position,
     required this.duration,
+    this.trackUri,
   });
 }
 
@@ -53,17 +54,17 @@ class UpnpService extends ChangeNotifier {
   Duration _rendererPosition = Duration.zero;
   Duration _rendererDuration = Duration.zero;
   String _rendererState = 'STOPPED';
-  int _volume = -1; 
+  String? _currentTrackUri;
+  int _volume = -1;
 
   Duration get rendererPosition => _rendererPosition;
   Duration get rendererDuration => _rendererDuration;
   String get rendererState => _rendererState;
+  String? get currentTrackUri => _currentTrackUri;
   bool get isRendererPlaying => _rendererState == 'PLAYING';
   int get volume => _volume;
   int get consecutivePollErrors => _consecutivePollErrors;
 
-  /// Called when the renderer becomes unreachable after 30 consecutive poll
-  /// failures (~30 s). The service has already called disconnect() internally.
   VoidCallback? onRendererLost;
 
   List<UpnpDevice> get devices => List.unmodifiable(_devices);
@@ -73,18 +74,31 @@ class UpnpService extends ChangeNotifier {
 
   static const String _ssdpAddress = '239.255.255.250';
   static const int _ssdpPort = 1900;
-  static const Duration _discoveryTimeout = Duration(seconds: 4);
+
+  /// MX is the window, in seconds, that renderers randomise their reply over
+  /// so they do not all answer at once. Replies therefore arrive up to this
+  /// late, and each one still needs an HTTP description fetch afterwards.
+  static const int _ssdpMx = 3;
+
+  /// Must comfortably exceed MX plus one description fetch. At the previous
+  /// 4 seconds a renderer replying near the end of the MX window had barely a
+  /// second to be fetched before the socket closed underneath it.
+  static const Duration _discoveryTimeout = Duration(seconds: 8);
+
+  /// Gaps to wait *between* successive M-SEARCH sends, since UDP multicast
+  /// drops are routine. These are deltas, not offsets from the start of the
+  /// scan: the three below send at roughly t=0, t=0.5s and t=2.0s, all
+  /// comfortably inside [_discoveryTimeout].
+  static const List<Duration> _mSearchGaps = [
+    Duration.zero,
+    Duration(milliseconds: 500),
+    Duration(milliseconds: 1500),
+  ];
 
   final _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 3),
       receiveTimeout: const Duration(seconds: 3),
-      // Force a fresh TCP connection for every SOAP request.  Many UPnP
-      // renderer HTTP servers (upmpdcli, BubbleUPnP Server, etc.) close
-      // their end of the TCP socket after a short keepalive timeout (~5–10 s).
-      // Without this header Dio's connection pool reuses the dead socket, the
-      // next write throws a SocketException, getPlaybackState() swallows it
-      // silently, and the progress bar freezes for the rest of the song.
       headers: {'Connection': 'close'},
     ),
   );
@@ -107,65 +121,75 @@ class UpnpService extends ChangeNotifier {
   Future<List<UpnpDevice>> discover() async {
     if (_isDiscovering) return _devices;
     _isDiscovering = true;
-    _devices.clear();
     _safeNotifyListeners();
 
+    final seen = <String>{};
+    final resolving = <Future<void>>[];
+    RawDatagramSocket? boundSocket;
+
     try {
-      final seen = <String>{};
-      final socket = await RawDatagramSocket.bind(
+      final socket = boundSocket = await RawDatagramSocket.bind(
         InternetAddress.anyIPv4,
-        0, 
+        0,
         reuseAddress: true,
       );
 
       socket.joinMulticast(InternetAddress(_ssdpAddress));
       socket.broadcastEnabled = true;
 
-      const mSearch =
-          'M-SEARCH * HTTP/1.1\r\n'
+      const mSearch = 'M-SEARCH * HTTP/1.1\r\n'
           'HOST: 239.255.255.250:1900\r\n'
           'MAN: "ssdp:discover"\r\n'
-          'MX: 3\r\n'
-          
+          'MX: $_ssdpMx\r\n'
           'ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n'
           '\r\n';
 
       final packet = mSearch.codeUnits;
-      socket.send(packet, InternetAddress(_ssdpAddress), _ssdpPort);
 
       final completer = Completer<void>();
       final timer = Timer(_discoveryTimeout, () {
         if (!completer.isCompleted) completer.complete();
       });
 
-      socket.listen((event) async {
+      socket.listen((event) {
         if (event != RawSocketEvent.read) return;
         final dg = socket.receive();
         if (dg == null) return;
 
         final response = String.fromCharCodes(dg.data);
-        final location = _headerValue(response, 'LOCATION');
-        if (location == null || seen.contains(location)) return;
-        seen.add(location);
+        final location = headerValue(response, 'LOCATION');
+        if (location == null || !seen.add(location)) return;
 
-        try {
-          final device = await _fetchDeviceDescription(location);
-          if (device != null) {
-            _devices.add(device);
-            _safeNotifyListeners();
-            debugPrint('UPnP: Found ${device.friendlyName}');
-          }
-        } catch (e) {
-          debugPrint('UPnP: Error fetching device at $location: $e');
-        }
+        // Keep the future so the scan can wait for it. These used to be
+        // fire-and-forget, and the socket was closed the moment the timer
+        // fired, so a renderer that answered late lost its description fetch
+        // and never appeared.
+        resolving.add(_resolveDevice(location));
       });
+
+      // SSDP is UDP multicast: unreliable by design, and routinely dropped by
+      // APs and switches. UPnP UDA 1.1 §1.3.2 has control points repeat the
+      // search for exactly this reason. A single datagram meant whichever
+      // renderers lost it were simply never discovered — in practice one scan
+      // would list one of four speakers, and a second scan would find the rest.
+      for (final delay in _mSearchGaps) {
+        if (delay > Duration.zero) await Future<void>.delayed(delay);
+        socket.send(packet, InternetAddress(_ssdpAddress), _ssdpPort);
+      }
 
       await completer.future;
       timer.cancel();
-      socket.close();
+      await Future.wait(resolving);
+
+      // Drop renderers that went away, but only once the scan has run to
+      // completion: a scan that failed part-way has not heard from everyone.
+      // Clearing up front made every scan flash empty and, when a reply was
+      // lost, permanently drop a renderer that was already on screen.
+      pruneDevicesNotIn(seen);
     } catch (e) {
       debugPrint('UPnP: Discovery error: $e');
     } finally {
+      boundSocket?.close();
       _isDiscovering = false;
       _safeNotifyListeners();
     }
@@ -173,7 +197,61 @@ class UpnpService extends ChangeNotifier {
     return _devices;
   }
 
-  static String? _headerValue(String response, String header) {
+  /// Fetch a device description and merge it into [_devices]. Devices are
+  /// published as they resolve so the picker fills in progressively rather
+  /// than all at once when the scan ends.
+  Future<void> _resolveDevice(String location) async {
+    try {
+      final device = await _fetchDeviceDescription(location);
+      if (device == null) return;
+      mergeResolvedDevice(device);
+    } catch (e) {
+      debugPrint('UPnP: Error fetching device at $location: $e');
+    }
+  }
+
+  /// Add [device] to the known list, or replace the existing entry with the
+  /// same LOCATION.
+  ///
+  /// Keyed by LOCATION so the repeated M-SEARCH sends — which make the same
+  /// renderer answer more than once — collapse to a single entry instead of
+  /// listing a speaker three times.
+  @visibleForTesting
+  void mergeResolvedDevice(UpnpDevice device) {
+    final existing = _devices.indexWhere((d) => d.location == device.location);
+    if (existing >= 0) {
+      _devices[existing] = device;
+    } else {
+      _devices.add(device);
+      debugPrint('UPnP: Found ${device.friendlyName}');
+    }
+    _safeNotifyListeners();
+  }
+
+  /// Drop renderers that did not answer this scan, where [seen] is the set of
+  /// LOCATIONs that replied.
+  ///
+  /// Only safe once the scan has finished. Clearing up front — which is what
+  /// the old code did — made every scan flash empty, and a scan that lost a
+  /// reply to UDP permanently dropped a renderer that was already on screen.
+  /// An empty [seen] means the scan found nothing at all, which is far more
+  /// likely to be a failed scan than every renderer vanishing at once, so the
+  /// list is left alone.
+  ///
+  /// The connected renderer is never dropped: a speaker busy streaming can miss
+  /// every M-SEARCH in a scan, and removing it would hide the device the user
+  /// is playing to. Losing it for real is handled by the poll, which
+  /// disconnects after repeated failures.
+  @visibleForTesting
+  void pruneDevicesNotIn(Set<String> seen) {
+    if (seen.isEmpty) return;
+    final connected = _connectedDevice?.location;
+    _devices.removeWhere(
+        (d) => !seen.contains(d.location) && d.location != connected);
+  }
+
+  @visibleForTesting
+  static String? headerValue(String response, String header) {
     final pattern = RegExp(
       '${RegExp.escape(header)}: *([^\r\n]+)',
       caseSensitive: false,
@@ -209,11 +287,65 @@ class UpnpService extends ChangeNotifier {
 
   static String? _xmlText(String xml, String tag) {
     final pattern = RegExp('<$tag>([^<]*)</$tag>', caseSensitive: false);
-    return pattern.firstMatch(xml)?.group(1)?.trim();
+    final raw = pattern.firstMatch(xml)?.group(1)?.trim();
+    return raw == null ? null : decodeXmlEntities(raw);
+  }
+
+  /// Decode one layer of XML character entities, named or numeric.
+  ///
+  /// Everything denoting `&` is decoded last, together, so `&amp;lt;` yields
+  /// the literal `&lt;` the sender meant rather than collapsing to `<`.
+  /// Renderers are inconsistent about which form they emit, so `&#38;` and
+  /// `&#x26;` have to be understood as well as `&amp;`.
+  static String decodeXmlEntities(String input) {
+    var out = input
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'");
+
+    // Numeric references, except those denoting '&' — those wait for the final
+    // step below so they cannot re-form a named entity mid-pass.
+    out = out.replaceAllMapped(
+      RegExp(r'&#([xX][0-9a-fA-F]+|[0-9]+);'),
+      (m) {
+        final ref = m.group(1)!;
+        final isHex = ref.startsWith('x') || ref.startsWith('X');
+        final code = isHex
+            ? int.tryParse(ref.substring(1), radix: 16)
+            : int.tryParse(ref);
+        // Leave malformed, out-of-range and '&' references untouched.
+        if (code == null || code == 0x26 || code < 0x20 || code > 0x10FFFF) {
+          return m.group(0)!;
+        }
+        return String.fromCharCode(code);
+      },
+    );
+
+    return out
+        .replaceAll('&amp;', '&')
+        .replaceAllMapped(RegExp(r'&#(0*38|[xX]0*26);'), (_) => '&');
+  }
+
+  /// Canonical form for comparing two URIs, never for reconstructing one.
+  ///
+  /// Renderers echo a URI back through more escaping layers than we sent it
+  /// through (SOAP envelope, then embedded DIDL-Lite), so `...&v=1.16.1...`
+  /// returns as `...&amp;amp;v=1.16.1...`. Since the depth is not knowable in
+  /// advance this decodes to a fixed point — more aggressive than XML
+  /// semantics, but applied to both sides of every comparison, so equal tracks
+  /// still match and different ones still differ. Bounded so it cannot spin.
+  static String canonicalUri(String uri) {
+    var out = uri.trim();
+    for (var i = 0; i < 5; i++) {
+      final next = decodeXmlEntities(out);
+      if (next == out) break;
+      out = next;
+    }
+    return out;
   }
 
   static String? _extractAvTransportUrl(String xml, String location) {
-    
     final servicePattern = RegExp(
       r'<service>(.*?)</service>',
       dotAll: true,
@@ -255,7 +387,6 @@ class UpnpService extends ChangeNotifier {
 
   Future<bool> connect(UpnpDevice device) async {
     try {
-
       await _soap(device.avTransportUrl, 'GetTransportInfo', '');
       _connectedDevice = device;
       debugPrint('UPnP: Connected to ${device.friendlyName}');
@@ -281,8 +412,10 @@ class UpnpService extends ChangeNotifier {
     _rendererState = 'STOPPED';
     _rendererPosition = Duration.zero;
     _rendererDuration = Duration.zero;
+    _currentTrackUri = null;
     _volume = -1;
     _consecutivePollErrors = 0;
+    _pollingSuspended = false;
     _safeNotifyListeners();
 
     if (device != null) {
@@ -296,7 +429,32 @@ class UpnpService extends ChangeNotifier {
 
   void _startPolling() {
     _stopPolling();
+    _pollingSuspended = false;
     _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+  }
+
+  bool _pollingSuspended = false;
+
+  /// Whether [suspendPolling] stopped the poll and nothing has restarted it.
+  /// While true, the renderer state held here may be out of date.
+  bool get pollingSuspended => _pollingSuspended;
+
+  /// Stops the poll but stays connected, for a long pause where nothing
+  /// should keep the device awake. [play], [loadAndPlay] and [resumePolling]
+  /// restart it.
+  void suspendPolling() {
+    if (_connectedDevice == null || _pollingSuspended) return;
+    debugPrint('UPnP: suspending the poll while idle');
+    _stopPolling();
+    _pollingSuspended = true;
+  }
+
+  void resumePolling() {
+    if (!_pollingSuspended || _connectedDevice == null) return;
+    debugPrint('UPnP: resuming the poll');
+    // Failures from before the pause say nothing about the renderer now.
+    _consecutivePollErrors = 0;
+    _startPolling();
   }
 
   void _stopPolling() {
@@ -308,6 +466,11 @@ class UpnpService extends ChangeNotifier {
   int _pollCount = 0;
   int _consecutivePollErrors = 0;
 
+  /// Bumped when a [loadAndPlay] starts and again when it finishes, so a poll
+  /// can tell whether a load overlapped its request.
+  int _loadEpoch = 0;
+  int _loadsInFlight = 0;
+
   Future<void> _poll() async {
     if (_isPolling) return;
     final device = _connectedDevice;
@@ -316,9 +479,25 @@ class UpnpService extends ChangeNotifier {
     _pollCount++;
 
     try {
+      final epoch = _loadEpoch;
       final state = await getPlaybackState();
+
+      // loadAndPlay sends Stop and SetAVTransportURI before Play, so a poll
+      // whose request overlapped it can read STOPPED and deliver it after Play
+      // has succeeded. Listeners take "was playing, now STOPPED" as the end of
+      // the track and advance again, skipping the track that was just loaded.
+      // Drop such a result; the next tick reads the renderer afresh.
+      if (_loadsInFlight > 0 || epoch != _loadEpoch) return;
+
+      // Low-rate heartbeat: a healthy poll was previously silent, so a
+      // renderer drifting out of sync left no trace in the logs at all.
+      if (_pollCount % 30 == 1) {
+        debugPrint('UPnP: poll #$_pollCount healthy — '
+            'state=${state?.transportState ?? "null"} '
+            'pos=${state?.position.inSeconds ?? -1}s errs=$_consecutivePollErrors');
+      }
+
       if (state == null) {
-        // getPlaybackState() caught an exception internally and returned null.
         _consecutivePollErrors++;
         _safeNotifyListeners();
         if (_consecutivePollErrors == 1 || _consecutivePollErrors % 5 == 0) {
@@ -327,11 +506,10 @@ class UpnpService extends ChangeNotifier {
             '— renderer may be unreachable',
           );
         }
-        // 30 consecutive failures (~30 s) — treat the renderer as gone.
-        // Network hiccups and AP roaming typically resolve within 10–15 s,
-        // so 30 s gives enough headroom without leaving the user stuck.
+
         if (_consecutivePollErrors >= 30) {
-          debugPrint('UPnP: 30 consecutive poll failures — auto-disconnecting renderer');
+          debugPrint(
+              'UPnP: 30 consecutive poll failures — auto-disconnecting renderer');
           disconnect();
           onRendererLost?.call();
         }
@@ -356,12 +534,28 @@ class UpnpService extends ChangeNotifier {
         _rendererDuration = state.duration;
         changed = true;
       }
+      if (state.trackUri != null &&
+          state.trackUri!.isNotEmpty &&
+          state.trackUri != _currentTrackUri) {
+        _currentTrackUri = state.trackUri;
+        changed = true;
+      }
 
       if (device.renderingControlUrl != null && _pollCount % 5 == 0) {
+        final epoch = _volumeEpoch;
         final vol = await getVolume();
-        if (vol >= 0 && vol != _volume) {
-          _volume = vol;
-          changed = true;
+        if (!identical(_connectedDevice, device)) {
+          debugPrint('UPnP: ignoring GetVolume $vol from a renderer we left');
+        } else if (vol >= 0 && vol != _volume) {
+          // A read that overlapped a SetVolume may predate it; keep ours.
+          if (epoch != _volumeEpoch) {
+            debugPrint('UPnP: ignoring GetVolume $vol that overlapped a '
+                'SetVolume');
+          } else {
+            debugPrint('UPnP: renderer volume changed to $vol (was $_volume)');
+            _volume = vol;
+            changed = true;
+          }
         }
       }
 
@@ -373,7 +567,8 @@ class UpnpService extends ChangeNotifier {
       _safeNotifyListeners();
       debugPrint('UPnP: poll error: $e');
       if (_consecutivePollErrors >= 30) {
-        debugPrint('UPnP: 30 consecutive poll failures — auto-disconnecting renderer');
+        debugPrint(
+            'UPnP: 30 consecutive poll failures — auto-disconnecting renderer');
         disconnect();
         onRendererLost?.call();
       }
@@ -387,7 +582,6 @@ class UpnpService extends ChangeNotifier {
     if (device == null) return null;
 
     try {
-      
       final transportXml = await _soapQuery(
         device.avTransportUrl,
         'GetTransportInfo',
@@ -403,11 +597,13 @@ class UpnpService extends ChangeNotifier {
       );
       final relTime = _xmlText(posXml, 'RelTime') ?? '0:00:00';
       final trackDuration = _xmlText(posXml, 'TrackDuration') ?? '0:00:00';
+      final trackUri = _xmlText(posXml, 'TrackURI');
 
       return UpnpPlaybackState(
         transportState: state,
         position: _parseTime(relTime),
         duration: _parseTime(trackDuration),
+        trackUri: trackUri,
       );
     } catch (e) {
       debugPrint('UPnP: getPlaybackState error: $e');
@@ -424,11 +620,39 @@ class UpnpService extends ChangeNotifier {
     int? durationSecs,
     String? contentType,
   }) async {
+    _loadEpoch++;
+    _loadsInFlight++;
+    try {
+      return await _loadAndPlay(
+        url: url,
+        title: title,
+        artist: artist,
+        album: album,
+        albumArtUrl: albumArtUrl,
+        durationSecs: durationSecs,
+        contentType: contentType,
+      );
+    } finally {
+      _loadsInFlight--;
+      _loadEpoch++;
+    }
+  }
+
+  Future<bool> _loadAndPlay({
+    required String url,
+    required String title,
+    required String artist,
+    String? album,
+    String? albumArtUrl,
+    int? durationSecs,
+    String? contentType,
+  }) async {
     final device = _connectedDevice;
     if (device == null) {
       debugPrint('UPnP: loadAndPlay called but no device connected');
       return false;
     }
+    resumePolling();
 
     debugPrint('UPnP: loadAndPlay → ${device.friendlyName}');
     debugPrint('UPnP:   URL: $url');
@@ -459,6 +683,10 @@ class UpnpService extends ChangeNotifier {
     );
     debugPrint('UPnP: SetAVTransportURI OK');
 
+    _currentTrackUri = url;
+    _rendererState = 'PLAYING';
+    _safeNotifyListeners();
+
     try {
       await _soap(device.avTransportUrl, 'Play', '<Speed>1</Speed>');
       debugPrint('UPnP: Playing "$title" on ${device.friendlyName} (instant)');
@@ -487,13 +715,14 @@ class UpnpService extends ChangeNotifier {
               : const Duration(milliseconds: 2400);
           continue;
         }
-      } catch (_) {
-        
-      }
+      } catch (_) {}
 
       try {
         await _soap(device.avTransportUrl, 'Play', '<Speed>1</Speed>');
-        debugPrint('UPnP: Playing "$title" on ${device.friendlyName} (attempt $attempt)');
+        debugPrint(
+            'UPnP: Playing "$title" on ${device.friendlyName} (attempt $attempt)');
+        _rendererState = 'PLAYING';
+        _safeNotifyListeners();
         return true;
       } catch (e) {
         debugPrint('UPnP: Play attempt $attempt/$maxAttempts failed: $e');
@@ -506,20 +735,73 @@ class UpnpService extends ChangeNotifier {
     return false;
   }
 
+  Future<bool> setNextUri({
+    required String url,
+    required String title,
+    required String artist,
+    String? album,
+    String? albumArtUrl,
+    int? durationSecs,
+    String? contentType,
+  }) async {
+    final device = _connectedDevice;
+    if (device == null) return false;
+
+    final didl = _didl(
+      title: title,
+      artist: artist,
+      url: url,
+      album: album,
+      albumArtUrl: albumArtUrl,
+      durationSecs: durationSecs,
+      contentType: contentType,
+    );
+
+    try {
+      debugPrint('UPnP: SetNextAVTransportURI → "$title"');
+      await _soap(
+        device.avTransportUrl,
+        'SetNextAVTransportURI',
+        '<NextURI>${_xmlEscapeAttr(url)}</NextURI>\n'
+            '<NextURIMetaData>$didl</NextURIMetaData>',
+      );
+      debugPrint('UPnP: SetNextAVTransportURI OK');
+      return true;
+    } catch (e) {
+      debugPrint(
+          'UPnP: SetNextAVTransportURI not supported or failed (ignoring): $e');
+      return false;
+    }
+  }
+
   Future<void> pause() async {
     final device = _connectedDevice;
     if (device == null) return;
     try {
+      _rendererState = 'PAUSED_PLAYBACK';
+      _safeNotifyListeners();
       await _soap(device.avTransportUrl, 'Pause', '');
     } catch (e) {
-      debugPrint('UPnP: pause error: $e');
+      debugPrint('UPnP: pause error: $e — falling back to Stop');
+      try {
+        await _soap(device.avTransportUrl, 'Stop', '');
+        _rendererState = 'PAUSED_PLAYBACK';
+        _safeNotifyListeners();
+      } catch (e2) {
+        debugPrint('UPnP: fallback stop error: $e2');
+      }
     }
   }
 
-  Future<void> play() async {
+  /// [resumePolling] false leaves a suspended poll off, for a caller that
+  /// wants to see the renderer start before the poll reads it.
+  Future<void> play({bool resumePolling = true}) async {
     final device = _connectedDevice;
     if (device == null) return;
+    if (resumePolling) this.resumePolling();
     try {
+      _rendererState = 'PLAYING';
+      _safeNotifyListeners();
       await _soap(device.avTransportUrl, 'Play', '<Speed>1</Speed>');
     } catch (e) {
       debugPrint('UPnP: play error: $e');
@@ -530,6 +812,8 @@ class UpnpService extends ChangeNotifier {
     final device = _connectedDevice;
     if (device == null) return;
     try {
+      _rendererState = 'STOPPED';
+      _safeNotifyListeners();
       await _soap(device.avTransportUrl, 'Stop', '');
     } catch (e) {
       debugPrint('UPnP: stop error: $e');
@@ -540,6 +824,8 @@ class UpnpService extends ChangeNotifier {
     final device = _connectedDevice;
     if (device == null) return;
     try {
+      _rendererPosition = position;
+      _safeNotifyListeners();
       final hms = _formatTime(position);
       await _soap(
         device.avTransportUrl,
@@ -551,10 +837,29 @@ class UpnpService extends ChangeNotifier {
     }
   }
 
+  Future<void> next() async {
+    final device = _connectedDevice;
+    if (device == null) return;
+    try {
+      await _soap(device.avTransportUrl, 'Next', '');
+    } catch (e) {
+      debugPrint('UPnP: next error: $e');
+    }
+  }
+
+  Future<void> previous() async {
+    final device = _connectedDevice;
+    if (device == null) return;
+    try {
+      await _soap(device.avTransportUrl, 'Previous', '');
+    } catch (e) {
+      debugPrint('UPnP: previous error: $e');
+    }
+  }
+
   Future<void> _soap(String controlUrl, String action, String body) async {
     const serviceType = 'urn:schemas-upnp-org:service:AVTransport:1';
-    final envelope =
-        '<?xml version="1.0" encoding="utf-8"?>\n'
+    final envelope = '<?xml version="1.0" encoding="utf-8"?>\n'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
         ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">\n'
         '  <s:Body>\n'
@@ -575,7 +880,7 @@ class UpnpService extends ChangeNotifier {
           'Content-Type': 'text/xml; charset="utf-8"',
           'SOAPAction': '"$serviceType#$action"',
         },
-        validateStatus: (_) => true, 
+        validateStatus: (_) => true,
         responseType: ResponseType.plain,
       ),
     );
@@ -586,7 +891,6 @@ class UpnpService extends ChangeNotifier {
       'UPnP SOAP ← $action HTTP $status | ${responseBody.length} bytes',
     );
     if (responseBody.isNotEmpty) {
-      
       debugPrint(
         'UPnP SOAP body: ${responseBody.substring(0, responseBody.length.clamp(0, 600))}',
       );
@@ -600,9 +904,7 @@ class UpnpService extends ChangeNotifier {
     if (lowerBody.contains('<s:fault>') ||
         lowerBody.contains('<soap:fault>') ||
         lowerBody.contains('<fault>')) {
-      
-      final code =
-          RegExp(
+      final code = RegExp(
             r'<errorCode>([^<]*)</errorCode>',
             caseSensitive: false,
           ).firstMatch(responseBody)?.group(1) ??
@@ -610,8 +912,7 @@ class UpnpService extends ChangeNotifier {
             r'<faultcode>([^<]*)</faultcode>',
             caseSensitive: false,
           ).firstMatch(responseBody)?.group(1);
-      final desc =
-          RegExp(
+      final desc = RegExp(
             r'<errorDescription>([^<]*)</errorDescription>',
             caseSensitive: false,
           ).firstMatch(responseBody)?.group(1) ??
@@ -629,8 +930,7 @@ class UpnpService extends ChangeNotifier {
     String body,
   ) async {
     const serviceType = 'urn:schemas-upnp-org:service:AVTransport:1';
-    final envelope =
-        '<?xml version="1.0" encoding="utf-8"?>\n'
+    final envelope = '<?xml version="1.0" encoding="utf-8"?>\n'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
         ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">\n'
         '  <s:Body>\n'
@@ -674,8 +974,7 @@ class UpnpService extends ChangeNotifier {
       throw Exception('No RenderingControl URL');
     }
     const serviceType = 'urn:schemas-upnp-org:service:RenderingControl:1';
-    final envelope =
-        '<?xml version="1.0" encoding="utf-8"?>\n'
+    final envelope = '<?xml version="1.0" encoding="utf-8"?>\n'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
         ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">\n'
         '  <s:Body>\n'
@@ -713,17 +1012,30 @@ class UpnpService extends ChangeNotifier {
     return responseBody;
   }
 
+  /// Bumped at the start and end of every SetVolume, so the poll can tell
+  /// that a GetVolume it issued overlapped one.
+  int _volumeEpoch = 0;
+
+  /// Callers in the app go through PlayerProvider, which coalesces key
+  /// presses and slider drags; calling this directly lets them overlap.
   Future<void> setVolume(int vol) async {
     vol = vol.clamp(0, 100);
+    final device = _connectedDevice;
+    _volumeEpoch++;
+    debugPrint('UPnP: SetVolume $vol');
     try {
       await _renderingQuery(
         'SetVolume',
         '<Channel>Master</Channel><DesiredVolume>$vol</DesiredVolume>',
       );
+      // A reply from a renderer we have since left is not this one's volume.
+      if (!identical(_connectedDevice, device)) return;
       _volume = vol;
       _safeNotifyListeners();
     } catch (e) {
       debugPrint('UPnP: SetVolume failed: $e');
+    } finally {
+      _volumeEpoch++;
     }
   }
 
@@ -735,13 +1047,29 @@ class UpnpService extends ChangeNotifier {
       );
       final val = _xmlText(xml, 'CurrentVolume');
       return val != null ? int.tryParse(val) ?? -1 : -1;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('UPnP: GetVolume failed: $e');
       return -1;
     }
   }
 
-  /// Returns a MIME type string for [suffix] (e.g. 'mp3' → 'audio/mpeg').
-  /// Returns null when the suffix is unknown so callers can fall back to '*'.
+  /// Read the renderer's volume and keep it as [volume].
+  ///
+  /// A renderer that rounds (asked for 40, applies 39) would otherwise leave
+  /// the cache on the value sent while the caller shows the value read, and
+  /// the player would flip between the two on every notify. Returns -1 if the
+  /// read failed or the renderer changed while it was in flight.
+  Future<int> refreshVolume() async {
+    final device = _connectedDevice;
+    final vol = await getVolume();
+    if (vol < 0 || !identical(_connectedDevice, device)) return -1;
+    if (vol != _volume) {
+      _volume = vol;
+      _safeNotifyListeners();
+    }
+    return vol;
+  }
+
   static String? mimeTypeFromSuffix(String? suffix) {
     switch (suffix?.toLowerCase()) {
       case 'mp3':
@@ -784,8 +1112,6 @@ class UpnpService extends ChangeNotifier {
         .replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;');
 
-    // Use the provided MIME type; fall back to wildcard so strict renderers
-    // (e.g. moode / upmpdcli with "check metadata" enabled) can validate.
     final mimeType = contentType ?? '*';
     final protocol = 'http-get:*:$mimeType:*';
 
@@ -799,8 +1125,7 @@ class UpnpService extends ChangeNotifier {
         ? '<upnp:albumArtURI>${esc(albumArtUrl)}</upnp:albumArtURI>'
         : '';
 
-    final didl =
-        '<DIDL-Lite '
+    final didl = '<DIDL-Lite '
         'xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
         'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'

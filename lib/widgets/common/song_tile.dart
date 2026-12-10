@@ -8,6 +8,8 @@ import 'album_artwork.dart';
 import 'animated_equalizer.dart';
 import '../modals/song_options_modal.dart';
 
+import 'package:musly/services/tv_detection_service.dart';
+import 'package:musly/widgets/navigation/tv_remote_scope.dart';
 import 'swipeable_song_tile.dart';
 import 'package:flutter/cupertino.dart';
 
@@ -24,6 +26,7 @@ class SongTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final Widget? trailing;
+  final VoidCallback? onRemoveFromPlaylist;
 
   const SongTile({
     super.key,
@@ -39,6 +42,7 @@ class SongTile extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.trailing,
+    this.onRemoveFromPlaylist,
   });
 
   @override
@@ -46,79 +50,151 @@ class SongTile extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
+    bool isTv = false;
+    try {
+      isTv = Provider.of<TvDetectionService>(context, listen: false).isTvMode;
+    } catch (_) {
+      isTv = TvDetectionService().isTvMode;
+    }
+
     return Consumer<PlayerProvider>(
       builder: (context, playerProvider, child) {
-        final isPlaying = playerProvider.currentSong?.id == song.id;
+        final isCurrentSong = playerProvider.currentSong?.id == song.id;
+        final isPlaying = isCurrentSong && playerProvider.isPlaying;
+
+        final actualOnTap = onTap ?? () => _playSong(context);
+        final actualOnLongPress = onLongPress ?? () => _showOptions(context);
 
         final tile = ListTile(
           dense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-          leading: _buildLeading(context, isPlaying),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          leading: _buildLeading(
+            context,
+            isCurrentSong: isCurrentSong,
+            isPlaying: isPlaying,
+          ),
           title: Text(
             song.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: isPlaying ? FontWeight.bold : FontWeight.w500,
-              color: isPlaying
-                  ? const Color(0xFF1DB954)
+              fontWeight: isCurrentSong ? FontWeight.bold : FontWeight.w500,
+              color: isCurrentSong
+                  ? theme.colorScheme.primary
                   : (isDark ? Colors.white : Colors.black87),
             ),
           ),
           subtitle: _buildSubtitle(context),
           trailing: trailing ?? _buildTrailing(context),
-          onTap: onTap ?? () => _playSong(context),
-          onLongPress: onLongPress ?? () => _showOptions(context),
+          onTap: isTv ? null : actualOnTap,
+          onLongPress: isTv ? null : actualOnLongPress,
         );
 
-        if (!enableSwipeToQueue) return tile;
-
-        return SwipeableSongTile(
-          onSwipeToQueue: () {
-            playerProvider.addToQueue(song);
-            ScaffoldMessenger.of(context).hideCurrentSnackBar();
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Row(
-                  children: [
-                    const Icon(CupertinoIcons.text_badge_plus, color: Colors.white, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '"${song.title}" added to queue',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+        Widget finalTile = tile;
+        if (enableSwipeToQueue) {
+          finalTile = SwipeableSongTile(
+            onSwipeToQueue: () {
+              playerProvider.addToQueue(song);
+              ScaffoldMessenger.of(context).hideCurrentSnackBar();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Row(
+                    children: [
+                      const Icon(CupertinoIcons.text_badge_plus,
+                          color: Colors.white, size: 18),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '"${song.title}" added to queue',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  duration: const Duration(seconds: 2),
+                  behavior: SnackBarBehavior.floating,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
                 ),
-                duration: const Duration(seconds: 2),
-                behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-            );
-          },
-          child: tile,
-        );
+              );
+            },
+            child: tile,
+          );
+        }
+
+        if (isTv) {
+          return TvFocusableCard(
+            onTap: actualOnTap,
+            onLongPress: actualOnLongPress,
+            borderRadius: BorderRadius.circular(8),
+            margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: finalTile,
+          );
+        }
+
+        return finalTile;
       },
     );
   }
 
-  Widget? _buildLeading(BuildContext context, bool isPlaying) {
-    if (isPlaying) {
-      return const SizedBox(
-        width: 44,
-        height: 44,
-        child: Center(
-          child: AnimatedEqualizer(
-            color: Color(0xFF1DB954),
-            isPlaying: true,
-          ),
-        ),
+  Widget? _buildLeading(
+    BuildContext context, {
+    required bool isCurrentSong,
+    required bool isPlaying,
+  }) {
+    if (showArtwork) {
+      final artwork = AlbumArtwork(
+        coverArt: song.coverArt,
+        size: 44,
+        borderRadius: 6,
       );
+
+      if (isCurrentSong) {
+        return SizedBox(
+          width: 44,
+          height: 44,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              artwork,
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+              Center(
+                child: AnimatedEqualizer(
+                  color: Colors.white,
+                  isPlaying: isPlaying,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      return artwork;
     }
 
     if (showTrackNumber && song.track != null) {
+      if (isCurrentSong) {
+        return SizedBox(
+          width: 32,
+          height: 44,
+          child: Center(
+            child: AnimatedEqualizer(
+              color: Theme.of(context).colorScheme.primary,
+              isPlaying: isPlaying,
+            ),
+          ),
+        );
+      }
+
       return SizedBox(
         width: 32,
         height: 44,
@@ -131,11 +207,16 @@ class SongTile extends StatelessWidget {
       );
     }
 
-    if (showArtwork) {
-      return AlbumArtwork(
-        coverArt: song.coverArt,
-        size: 44,
-        borderRadius: 6,
+    if (isCurrentSong) {
+      return SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+          child: AnimatedEqualizer(
+            color: Theme.of(context).colorScheme.primary,
+            isPlaying: isPlaying,
+          ),
+        ),
       );
     }
 
@@ -196,6 +277,10 @@ class SongTile extends StatelessWidget {
   }
 
   void _showOptions(BuildContext context) {
-    SongOptionsModal.show(context, song);
+    SongOptionsModal.show(
+      context,
+      song,
+      onRemoveFromPlaylist: onRemoveFromPlaylist,
+    );
   }
 }

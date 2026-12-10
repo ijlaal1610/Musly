@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' show Random;
 
 import 'package:audio_session/audio_session.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -23,23 +24,27 @@ import '../services/lrclib_service.dart';
 import '../services/discord_rpc_service.dart';
 import '../services/storage_service.dart';
 import '../services/cast_service.dart';
+import 'package:flutter_chrome_cast/flutter_chrome_cast.dart';
 import '../services/upnp_service.dart';
+import '../services/latest_value_writer.dart';
 import '../services/jukebox_service.dart';
 import '../services/audio_handler.dart';
 import '../services/fade_settings_service.dart';
 import '../services/crossfade_service.dart';
 
 import '../services/transcoding_service.dart';
-// import '../services/musly_connect_service.dart';
+
 import '../providers/library_provider.dart';
+
+import '../services/android_auto_service.dart';
 
 enum RepeatMode { off, all, one }
 
-class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
+class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver implements AndroidAutoDelegate {
   final SubsonicService _subsonicService;
   late final StorageService _storageService;
   final MuslyAudioHandler _audioHandler;
-  // Convenience getter — use this everywhere just_audio is accessed directly.
+
   AudioPlayer get _audioPlayer => _audioHandler.player;
   final OfflineService _offlineService = OfflineService();
   final WindowsSystemService _windowsService = WindowsSystemService();
@@ -58,7 +63,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _isPlaying = false;
   bool _isLoading = false;
   bool _shuffleEnabled = false;
-  bool _gaplessEnabled = true;
+  bool _gaplessEnabled = Platform.operatingSystem != 'tizen' && Platform.environment['TIZEN_API_VERSION'] == null;
   final List<String> _shuffleHistory = [];
   RepeatMode _repeatMode = RepeatMode.off;
   Duration _position = Duration.zero;
@@ -67,40 +72,48 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   double _volume = 1.0;
   double _lastNonZeroVolume = 1.0;
 
-  /// True only while audio is actually being rendered on a remote device.
-  /// Distinct from isConnected: if the user plays a radio station while a
-  /// UPnP renderer is connected, the audio is still local, so this stays false.
-  bool _isRenderingRemotely = false;
+  /// True when audio renders on another device rather than this phone.
+  ///
+  /// Derived rather than stored. As a bool assigned from eight places, a single
+  /// stale write sent `skipNext()` down its local branch (UI advanced, renderer
+  /// kept playing) and made `_updateAndroidAuto()` skip the media-session
+  /// update (frozen notification, pause dead over DLNA). Radio is the one real
+  /// exception and reuses the existing [_isPlayingRadio] flag.
+  bool get _isRenderingRemotely =>
+      !_isPlayingRadio &&
+      (_castService.isConnected || _upnpService.isConnected);
 
   String? _resolvedArtworkUrl;
 
   RadioStation? _currentRadioStation;
   bool _isPlayingRadio = false;
+  bool _isRadioQueue = false;
+  bool _isRefillingQueue = false;
+
+  bool get isRadioQueue => _isRadioQueue;
 
   bool _hasPlayedOnce = false;
 
-  // fix #207: track per-song playback time to enforce the Last.FM scrobble
-  // minimum threshold (50% of duration or 4 minutes, whichever comes first).
   DateTime? _songPlaybackStartTime;
   Duration _songAccumulatedPlayTime = Duration.zero;
-  String? _scrobbleTrackedSongId; // which song we're currently tracking
+  String? _scrobbleTrackedSongId;
 
-  /// Returns true if the current song has been played long enough to
-  /// qualify for a Last.FM-compliant scrobble (>=50% or >=240s).
   bool _canScrobble(Song song) {
     if (_scrobbleTrackedSongId != song.id) return false;
     final played = _songAccumulatedPlayTime +
         ((_songPlaybackStartTime != null && _isPlaying)
             ? DateTime.now().difference(_songPlaybackStartTime!)
             : Duration.zero);
-    final duration = _duration > Duration.zero ? _duration
-        : (song.duration != null ? Duration(seconds: song.duration!) : Duration.zero);
+    final duration = _duration > Duration.zero
+        ? _duration
+        : (song.duration != null
+            ? Duration(seconds: song.duration!)
+            : Duration.zero);
     if (duration <= Duration.zero) return played.inSeconds >= 30;
     return played.inSeconds >= 240 ||
         played.inMilliseconds >= duration.inMilliseconds ~/ 2;
   }
 
-  /// Called when a new song starts playing; resets scrobble tracking.
   void _resetScrobbleTracking(Song song) {
     _songPlaybackStartTime = DateTime.now();
     _songAccumulatedPlayTime = Duration.zero;
@@ -125,7 +138,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _sleepTimerFadePeriodicTimer;
   Timer? _jukeboxPollTimer;
 
-  // Fade in/out
   final FadeSettingsService _fadeSettingsService = FadeSettingsService();
   Timer? _fadeTimer;
   bool _isFading = false;
@@ -137,7 +149,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   double _pitch = 1.0;
   bool _pitchCorrection = true;
 
-  // 50-Song Milestone Celebration Callback
   VoidCallback? onMilestone50Triggered;
 
   PlayerProvider(
@@ -155,12 +166,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _upnpService.addListener(_onUpnpStateChanged);
     _upnpService.onRendererLost = _onUpnpRendererLost;
     _jukeboxService.addListener(_onJukeboxEnabledChanged);
-    // MuslyConnectService().addListener(_onMuslyConnectStateChanged);
+
     _initializePlayer();
     _onJukeboxEnabledChanged();
-    try {
-      _initializeAndroidAuto();
-    } catch (_) {}
     try {
       _initializeSystemServices();
     } catch (_) {}
@@ -177,13 +185,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       } catch (_) {}
     }
 
-    _restoreQueueState();
+    _queueRestored = _restoreQueueState();
 
-    // Register app lifecycle observer to save state on iOS when app goes to background
     WidgetsBinding.instance.addObserver(this);
   }
 
-  /// Handle app lifecycle changes - save queue state when going to background (important for iOS)
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
@@ -194,19 +200,178 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Connect [MuslyAudioHandler] lock-screen commands back to this provider.
-  /// On iOS these come via [audio_service] instead of [iOSSystemPlugin].
-  void _wireAudioHandlerCallbacks() {
-    _audioHandler.onPlay = play;
-    _audioHandler.onPause = pause;
-    _audioHandler.onStop = stop;
-    _audioHandler.onSkipNext = skipNext;
-    _audioHandler.onSkipPrevious = skipPrevious;
-    _audioHandler.onSeekTo = seek;
-    _audioHandler.onTogglePlayPause = togglePlayPause;
+  /// Completes once the queue saved by the previous session is back.
+  late final Future<void> _queueRestored;
+
+  /// Completes once OfflineService knows which songs are downloaded. Until
+  /// then a downloaded track would be streamed instead of played from disk.
+  late final Future<void> _offlineIndexed;
+
+  Future<void> _serverConfigLoaded = Future<void>.value();
+
+  /// Media commands that start the app also wait for [loaded], so a restored
+  /// streamed track has a server to stream from. main() passes
+  /// [AuthProvider.savedConfigLoaded]; without it nothing extra is awaited.
+  void setServerConfigLoaded(Future<void> loaded) =>
+      _serverConfigLoaded = loaded;
+
+  /// Runs a media-session command only once the saved queue is restored, the
+  /// saved server config is loaded and the downloaded songs are indexed.
+  ///
+  /// A media button can be what starts the app: a car head unit or a watch
+  /// pressing play while Musly is not running makes Android start the process
+  /// to deliver it, and the press arrives as soon as these callbacks are wired.
+  /// Run before the restore finishes, play() finds no current song; before the
+  /// server config is loaded, a streamed track fails with "Server not
+  /// configured"; before the offline index, a downloaded track is streamed.
+  /// Commands held here start in the order they arrived. As with any two
+  /// commands, they are not serialised once running: play() awaits playback
+  /// itself, so chaining a later pause behind it would never let it run.
+  Future<void> Function() _afterStartup(Future<void> Function() command) =>
+      () async {
+        await _startupLoaded();
+        await command();
+      };
+
+  Future<void> _startupLoaded() async {
+    await _queueRestored;
+    await _serverConfigLoaded;
+    await _offlineIndexed;
   }
 
-  // ── Persistent Queue ───────────────────────────────────────────────────────
+  void _wireAudioHandlerCallbacks() {
+    _audioHandler.onPlay = _afterStartup(play);
+    _audioHandler.onPause = _afterStartup(pause);
+    _audioHandler.onStop = _afterStartup(stop);
+    _audioHandler.onSkipNext = _afterStartup(skipNext);
+    _audioHandler.onSkipPrevious = _afterStartup(skipPrevious);
+    _audioHandler.onSeekTo = (position) async {
+      await _startupLoaded();
+      await seek(position);
+    };
+    _audioHandler.onTogglePlayPause = _afterStartup(togglePlayPause);
+    _audioHandler.onSetRemoteVolume = _onRemoteVolumeChange;
+    _audioHandler.onIdleTimeout = _onIdleTimeout;
+    _audioHandler.onSetRepeatMode = (mode) {
+      switch (mode) {
+        case AudioServiceRepeatMode.none:
+          setRepeatMode(RepeatMode.off);
+          break;
+        case AudioServiceRepeatMode.one:
+          setRepeatMode(RepeatMode.one);
+          break;
+        case AudioServiceRepeatMode.all:
+        case AudioServiceRepeatMode.group:
+          setRepeatMode(RepeatMode.all);
+          break;
+      }
+    };
+    _audioHandler.onSetShuffleMode = (mode) {
+      final enabled = mode != AudioServiceShuffleMode.none;
+      toggleShuffle(forceValue: enabled);
+    };
+  }
+
+  /// Playback has been stopped long enough that the Android wake lock is about
+  /// to be released, after which nothing keeps a DLNA poll alive in the
+  /// background. Stop polling but stay on the renderer: the media session
+  /// stays remote, so the system volume slider still drives the speaker and
+  /// the next play resumes there, through [_resumeIdleRenderer].
+  Future<void> _onIdleTimeout() async {
+    if (_upnpService.isConnected) _upnpService.suspendPolling();
+  }
+
+  /// How long an idle renderer is retried before it is given up for gone.
+  /// Wi-Fi can take a moment to come back after the device has been asleep,
+  /// and an unreachable address often fails at once, so this is a time budget
+  /// rather than a number of attempts.
+  static const _idleRendererPatience = Duration(seconds: 8);
+
+  /// How long, after Play, to wait for an idle renderer to report PLAYING.
+  static const _idleResumeConfirm = Duration(seconds: 5);
+
+  Future<void>? _idleResume;
+
+  /// Nothing has watched the renderer since [_onIdleTimeout]. It may have
+  /// dropped the track (standby, another controller) or gone away, so look
+  /// before sending Play. A second play while one check runs joins it.
+  Future<void> _resumeIdleRenderer() => _idleResume ??=
+      _checkIdleRenderer().whenComplete(() => _idleResume = null);
+
+  /// Paused, switched renderer, or disconnected while we were asking.
+  bool get _idleResumeAbandoned =>
+      !_isPlaying || !_upnpService.pollingSuspended;
+
+  Future<void> _checkIdleRenderer() async {
+    final sw = Stopwatch()..start();
+    UpnpPlaybackState? state;
+    while (true) {
+      state = await _upnpService.getPlaybackState();
+      if (_idleResumeAbandoned) return;
+      if (state != null || sw.elapsed >= _idleRendererPatience) break;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (_idleResumeAbandoned) return;
+    }
+
+    if (state == null) {
+      // Staying paused beats a press meant for the speaker starting the phone.
+      debugPrint('UPnP: renderer unreachable after the idle timeout '
+          '— staying paused');
+      _upnpService.disconnect();
+      await _onUpnpRendererLost();
+      return;
+    }
+
+    final song = _currentSong;
+    if (_rendererHasOurTrack(state) || song == null) {
+      // The poll stays off until the renderer confirms: a renderer that lost
+      // its stream during the pause goes to STOPPED on Play, and the poll would
+      // take that for the end of the track and skip to the next song.
+      await _upnpService.play(resumePolling: false);
+      if (await _idleRendererStartedPlaying() || song == null) return;
+    }
+
+    final resumeAt = _position;
+    debugPrint('UPnP: renderer dropped our track while idle '
+        '(state=${state.transportState}) — reloading at '
+        '${resumeAt.inSeconds}s');
+    // As on connect: playSong treats the current song as a resume, not a load.
+    _currentSong = null;
+    await playSong(song, startIndex: _currentIndex, initialPosition: resumeAt);
+  }
+
+  /// Still on the track we left it on, or on the one pre-queued after it,
+  /// which the poll follows once it resumes.
+  bool _rendererHasOurTrack(UpnpPlaybackState state) {
+    if (state.transportState == 'STOPPED' ||
+        state.transportState == 'NO_MEDIA_PRESENT') {
+      return false;
+    }
+    final uri = state.trackUri;
+    if (uri == null || uri.isEmpty || _currentUpnpTrackUrl == null) return true;
+    final canonical = UpnpService.canonicalUri(uri);
+    return canonical == _currentUpnpTrackUrl || canonical == _nextUpnpTrackUrl;
+  }
+
+  /// After Play to an idle renderer, waits for it to report PLAYING and then
+  /// resumes the poll. False if it stopped instead, so the song is reloaded.
+  Future<bool> _idleRendererStartedPlaying() async {
+    final sw = Stopwatch()..start();
+    while (sw.elapsed < _idleResumeConfirm) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (_idleResumeAbandoned) return true;
+      final state = await _upnpService.getPlaybackState();
+      if (_idleResumeAbandoned) return true;
+      if (state == null || state.transportState == 'TRANSITIONING') continue;
+      if (state.transportState == 'PLAYING') break;
+      if (state.transportState == 'STOPPED' ||
+          state.transportState == 'NO_MEDIA_PRESENT') {
+        return false;
+      }
+    }
+    _upnpService.resumePolling();
+    return true;
+  }
 
   void _saveQueueState() {
     _persistDebounceTimer?.cancel();
@@ -245,7 +410,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       final restoredSongs = queueJson
           .map((j) => Song.fromJson(j as Map<String, dynamic>))
           .where((s) {
-        // Validate local files still exist.
         if (s.isLocal && s.path != null) {
           return File(s.path!).existsSync();
         }
@@ -290,8 +454,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       });
     } catch (_) {}
   }
-
-  // ── Jukebox mode ─────────────────────────────────────────────────────────
 
   void _onJukeboxEnabledChanged() {
     if (_jukeboxService.enabled) {
@@ -373,13 +535,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   AutoDjService get autoDjService => _autoDjService;
 
-
   Future<void> _initializeAutoDj() async {
     await _autoDjService.initialize();
     _autoDjService.setServices(_subsonicService, _recommendationService);
   }
-
-
 
   Future<void> _initializeSystemServices() async {
     await _windowsService.initialize();
@@ -391,464 +550,39 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _windowsService.onSeekTo = seek;
   }
 
-  void _initializeAndroidAuto() {
-    // Song-level browse data, search and playback for Android Auto are
-    // served through the audio_service handler (see MuslyAudioHandler).
-    _audioHandler.onGetAlbumSongs = _getAlbumSongsForAndroidAuto;
-    _audioHandler.onGetArtistAlbums = _getArtistAlbumsForAndroidAuto;
-    _audioHandler.onGetPlaylistSongs = _getPlaylistSongsForAndroidAuto;
-    _audioHandler.onSearch = _searchForAndroidAuto;
-    _audioHandler.onPlayFromMediaId = _playFromMediaId;
-    _audioHandler.onPlayFromSearch = _playFromSearchForAndroidAuto;
-    _audioHandler.onSetRemoteVolume = _onRemoteVolumeChange;
+  @override
+  List<Song> get randomSongs => _libraryProvider?.randomSongs ?? [];
+
+  @override
+  Future<void> shuffleLibrary() async {
+    final songs = _libraryProvider?.cachedAllSongs ?? [];
+    if (songs.isEmpty) {
+      final randomSongList = _libraryProvider?.randomSongs ?? [];
+      if (randomSongList.isNotEmpty) {
+        final shuffled = List<Song>.from(randomSongList)..shuffle();
+        await playSong(shuffled.first, playlist: shuffled, startIndex: 0);
+      }
+      return;
+    }
+    final shuffled = List<Song>.from(songs)..shuffle();
+    await playSong(shuffled.first, playlist: shuffled, startIndex: 0);
   }
 
-  Future<List<Map<String, String>>> _getAlbumSongsForAndroidAuto(
-    String albumId,
-  ) async {
-    if (_offlineService.isOfflineMode && _libraryProvider != null) {
-      await _offlineService.initialize();
-      final downloadedIds = _offlineService.getDownloadedSongIds().toSet();
-      final offlineSongs = _libraryProvider!.cachedAllSongs
-          .where((s) => s.albumId == albumId && downloadedIds.contains(s.id))
-          .toList();
-      if (offlineSongs.isNotEmpty) {
-        return offlineSongs
-            .map(
-              (song) => {
-                'id': song.id,
-                'title': song.title,
-                'artist': song.artist ?? '',
-                'album': song.album ?? '',
-                'artworkUrl': _offlineService.getLocalCoverArtPath(song.id) !=
-                        null
-                    ? Uri.file(_offlineService.getLocalCoverArtPath(song.id)!)
-                        .toString()
-                    : _subsonicService.getCoverArtUrl(song.coverArt, size: 300),
-                'duration': (song.duration ?? 0).toString(),
-              },
-            )
-            .toList();
-      }
-    }
+  @override
+  Future<void> toggleStar(Song song) async {
+    final lib = _libraryProvider;
+    if (lib == null) return;
     try {
-      final songs = await _subsonicService.getAlbumSongs(albumId);
-      return songs
-          .map(
-            (song) => {
-              'id': song.id,
-              'title': song.title,
-              'artist': song.artist ?? '',
-              'album': song.album ?? '',
-              'artworkUrl': _subsonicService.getCoverArtUrl(
-                song.coverArt,
-                size: 300,
-              ),
-              'duration': (song.duration ?? 0).toString(),
-            },
-          )
-          .toList();
-    } catch (e) {
-      debugPrint('Error getting album songs for Android Auto: $e');
-      return [];
-    }
-  }
-
-  Future<List<Map<String, String>>> _getArtistAlbumsForAndroidAuto(
-    String artistId,
-  ) async {
-    if (_offlineService.isOfflineMode && _libraryProvider != null) {
-      await _offlineService.initialize();
-      final downloadedIds = _offlineService.getDownloadedSongIds().toSet();
-      final albumIdsWithDownloads = _libraryProvider!.cachedAllSongs
-          .where((s) => s.artistId == artistId && downloadedIds.contains(s.id))
-          .map((s) => s.albumId)
-          .whereType<String>()
-          .toSet();
-      final offlineAlbums = _libraryProvider!.cachedAllAlbums
-          .where((a) => albumIdsWithDownloads.contains(a.id))
-          .toList();
-      if (offlineAlbums.isNotEmpty) {
-        return offlineAlbums
-            .map(
-              (album) => {
-                'id': album.id,
-                'name': album.name,
-                'artist': album.artist ?? '',
-                'artworkUrl': _subsonicService.getCoverArtUrl(
-                  album.coverArt,
-                  size: 300,
-                ),
-              },
-            )
-            .toList();
-      }
-    }
-    try {
-      final albums = await _subsonicService.getArtistAlbums(artistId);
-      return albums
-          .map(
-            (album) => {
-              'id': album.id,
-              'name': album.name,
-              'artist': album.artist ?? '',
-              'artworkUrl': _subsonicService.getCoverArtUrl(
-                album.coverArt,
-                size: 300,
-              ),
-            },
-          )
-          .toList();
-    } catch (e) {
-      debugPrint('Error getting artist albums for Android Auto: $e');
-      return [];
-    }
-  }
-
-  Future<List<Map<String, String>>> _getPlaylistSongsForAndroidAuto(
-    String playlistId,
-  ) async {
-    if (_offlineService.isOfflineMode && _libraryProvider != null) {
-      await _offlineService.initialize();
-      final downloadedIds = _offlineService.getDownloadedSongIds().toSet();
-      final cachedPlaylist = _libraryProvider!.playlists
-          .where((p) => p.id == playlistId)
-          .firstOrNull;
-      if (cachedPlaylist?.songs != null && cachedPlaylist!.songs!.isNotEmpty) {
-        final offlineSongs = cachedPlaylist.songs!
-            .where((s) => downloadedIds.contains(s.id))
-            .toList();
-        if (offlineSongs.isNotEmpty) {
-          return offlineSongs
-              .map(
-                (song) => {
-                  'id': song.id,
-                  'title': song.title,
-                  'artist': song.artist ?? '',
-                  'album': song.album ?? '',
-                  'artworkUrl': _offlineService.getLocalCoverArtPath(song.id) !=
-                          null
-                      ? Uri.file(_offlineService.getLocalCoverArtPath(song.id)!)
-                          .toString()
-                      : _subsonicService.getCoverArtUrl(song.coverArt,
-                          size: 300),
-                  'duration': (song.duration ?? 0).toString(),
-                },
-              )
-              .toList();
-        }
-      }
-    }
-    try {
-      final playlist = await _subsonicService.getPlaylist(playlistId);
-      final songs = playlist.songs ?? [];
-      return songs
-          .map(
-            (song) => {
-              'id': song.id,
-              'title': song.title,
-              'artist': song.artist ?? '',
-              'album': song.album ?? '',
-              'artworkUrl': _subsonicService.getCoverArtUrl(
-                song.coverArt,
-                size: 300,
-              ),
-              'duration': (song.duration ?? 0).toString(),
-            },
-          )
-          .toList();
-    } catch (e) {
-      debugPrint('Error getting playlist songs for Android Auto: $e');
-      return [];
-    }
-  }
-
-  Future<List<Map<String, String>>> _searchForAndroidAuto(
-    String query,
-  ) async {
-    debugPrint(
-        'PlayerProvider: _searchForAndroidAuto called with query="$query"');
-    debugPrint(
-        'PlayerProvider: isOfflineMode=${_offlineService.isOfflineMode}, libraryProvider=$_libraryProvider');
-
-    if (_offlineService.isOfflineMode && _libraryProvider != null) {
-      await _offlineService.initialize();
-      final downloadedIds = _offlineService.getDownloadedSongIds().toSet();
-      final lowerQuery = query.toLowerCase();
-      final offlineResults = _libraryProvider!.cachedAllSongs
-          .where(
-            (s) =>
-                downloadedIds.contains(s.id) &&
-                (s.title.toLowerCase().contains(lowerQuery) ||
-                    (s.artist?.toLowerCase().contains(lowerQuery) ?? false) ||
-                    (s.album?.toLowerCase().contains(lowerQuery) ?? false)),
-          )
-          .take(20)
-          .toList();
-      return offlineResults
-          .map(
-            (song) => {
-              'id': song.id,
-              'title': song.title,
-              'artist': song.artist ?? '',
-              'album': song.album ?? '',
-              'artworkUrl': _offlineService.getLocalCoverArtPath(song.id) !=
-                      null
-                  ? Uri.file(_offlineService.getLocalCoverArtPath(song.id)!)
-                      .toString()
-                  : _subsonicService.getCoverArtUrl(song.coverArt, size: 300),
-              'duration': (song.duration ?? 0).toString(),
-            },
-          )
-          .toList();
-    }
-
-    // For Web Stream, also do a fast local-DB search on already-cached songs
-    // before hitting the network, to make Auto browsing feel snappier.
-    if (_subsonicService.isYoutube && _libraryProvider != null) {
-      final lowerQuery = query.toLowerCase();
-      final localHits = _libraryProvider!.cachedAllSongs
-          .where(
-            (s) =>
-                s.title.toLowerCase().contains(lowerQuery) ||
-                (s.artist?.toLowerCase().contains(lowerQuery) ?? false),
-          )
-          .take(20)
-          .toList();
-      if (localHits.isNotEmpty) {
-        return localHits
-            .map(
-              (song) => {
-                'id': song.id,
-                'title': song.title,
-                'artist': song.artist ?? '',
-                'album': song.album ?? '',
-                // Modern music player design
-                'artworkUrl': song.coverArt ?? '',
-                'duration': (song.duration ?? 0).toString(),
-              },
-            )
-            .toList();
-      }
-    }
-
-    try {
-      debugPrint(
-          'PlayerProvider: Calling subsonicService.search with query="$query"');
-      final results = await _subsonicService.search(
-        query,
-        songCount: 20,
-        albumCount: 0,
-        artistCount: 0,
-      );
-      debugPrint(
-          'PlayerProvider: Search returned ${results.songs.length} songs');
-      return results.songs
-          .map(
-            (song) => {
-              'id': song.id,
-              'title': song.title,
-              'artist': song.artist ?? '',
-              'album': song.album ?? '',
-              'artworkUrl': _subsonicService.isYoutube
-                  ? (song.coverArt ?? '')
-                  : _subsonicService.getCoverArtUrl(song.coverArt, size: 300),
-              'duration': (song.duration ?? 0).toString(),
-            },
-          )
-          .toList();
-    } catch (e, stackTrace) {
-      debugPrint('PlayerProvider: Android Auto search error: $e');
-      debugPrint('PlayerProvider: Stack trace: $stackTrace');
-      return [];
-    }
-  }
-
-  Future<void> _playFromSearchForAndroidAuto(String query) async {
-    debugPrint('Android Auto: playFromSearch called with query: "$query"');
-    try {
-      if (query.trim().isEmpty) {
-        if (_currentSong != null) {
-          await play();
-          return;
-        }
-        // In Web Stream mode play from cached songs when no query is given.
-        if (_subsonicService.isYoutube &&
-            _libraryProvider != null &&
-            _libraryProvider!.cachedAllSongs.isNotEmpty) {
-          final songs = _libraryProvider!.cachedAllSongs;
-          await playSong(songs.first, playlist: songs, startIndex: 0);
-          return;
-        }
-        if (_libraryProvider != null &&
-            _libraryProvider!.randomSongs.isNotEmpty) {
-          final songs = _libraryProvider!.randomSongs;
-          await playSong(songs.first, playlist: songs, startIndex: 0);
-        }
-        return;
-      }
-
-      // For Web Stream, use the internal search which returns full Song objects
-      // (with title, artist, coverArt) so Auto shows proper metadata.
-      if (_subsonicService.isYoutube) {
-        final ytResults = await _searchForAndroidAuto(query);
-        if (ytResults.isNotEmpty) {
-          final first = ytResults.first;
-          final song = Song(
-            id: first['id'] ?? '',
-            title: first['title'] ?? query,
-            artist: first['artist'],
-            album: first['album'],
-            coverArt: first['artworkUrl'],
-            duration: int.tryParse(first['duration'] ?? '') ?? 0,
-          );
-          final allSongs = ytResults.map((r) => Song(
-            id: r['id'] ?? '',
-            title: r['title'] ?? '',
-            artist: r['artist'],
-            coverArt: r['artworkUrl'],
-            duration: int.tryParse(r['duration'] ?? '') ?? 0,
-          )).where((s) => s.id.isNotEmpty).toList();
-          await playSong(song, playlist: allSongs, startIndex: 0);
-        } else {
-          debugPrint('Android Auto: no YT search results for "$query"');
-        }
-        return;
-      }
-
-      final results = await _subsonicService.search(
-        query,
-        songCount: 20,
-        albumCount: 0,
-        artistCount: 0,
-      );
-      if (results.songs.isNotEmpty) {
-        await playSong(
-          results.songs.first,
-          playlist: results.songs,
-          startIndex: 0,
-        );
+      if (song.starred == true) {
+        await lib.unstar(songId: song.id);
       } else {
-        debugPrint('Android Auto: no search results for "$query"');
+        await lib.star(songId: song.id);
       }
     } catch (e) {
-      debugPrint('Android Auto: playFromSearch error: $e');
+      debugPrint('[Player] toggleStar error: $e');
     }
   }
 
-  Future<void> _playFromMediaId(String mediaId) async {
-    debugPrint('Android Auto: playFromMediaId called with: $mediaId');
-
-    // 1. Check the current queue first (works for all server types).
-    final queueIndex = _queue.indexWhere((song) => song.id == mediaId);
-    if (queueIndex != -1) {
-      await skipToIndex(queueIndex);
-      return;
-    }
-
-    // 2. Check the in-memory library (randomSongs for Subsonic/Jellyfin;
-    //    cachedAllSongs for Web Stream which keeps track in its local DB).
-    if (_libraryProvider != null) {
-      final allSongs = _subsonicService.isYoutube
-          ? _libraryProvider!.cachedAllSongs
-          : _libraryProvider!.randomSongs;
-      final songIndex = allSongs.indexWhere((song) => song.id == mediaId);
-      if (songIndex != -1) {
-        await playSong(
-          allSongs[songIndex],
-          playlist: allSongs,
-          startIndex: songIndex,
-        );
-        return;
-      }
-    }
-
-    // Modern music player design
-    //    Push a placeholder MediaItem immediately so Auto doesn't show a blank
-    //    screen, then resolve the real metadata in background and update.
-    if (_subsonicService.isYoutube) {
-      // Push a "loading" MediaItem so Auto shows a title immediately.
-      _audioHandler.updateNowPlaying(
-        id: mediaId,
-        title: 'Loading…',
-        artist: 'YouTube',
-      );
-
-      // Start playback with placeholder song immediately.
-      final tempSong = Song(
-        id: mediaId,
-        title: 'Loading…',
-        artist: 'YouTube',
-        duration: 0,
-      );
-
-      try {
-        await playSong(tempSong);
-      } catch (e) {
-        debugPrint('Android Auto: Web Stream playFromMediaId error: $e');
-        return;
-      }
-
-      // After playback has started, fetch real metadata in background.
-      _resolveAndUpdateYoutubeMetadata(mediaId);
-      return;
-    }
-
-    // 4. Fallback: search by ID for Subsonic / Jellyfin.
-    try {
-      final searchResults = await _subsonicService.search(
-        mediaId,
-        songCount: 5,
-      );
-      if (searchResults.songs.isNotEmpty) {
-        final song = searchResults.songs.firstWhere(
-          (s) => s.id == mediaId,
-          orElse: () => searchResults.songs.first,
-        );
-        await playSong(song);
-        return;
-      }
-
-      debugPrint('Android Auto: Could not find song with id: $mediaId');
-    } catch (e) {
-      debugPrint('Android Auto: Error fetching song: $e');
-    }
-  }
-
-  /// Fetches real title/artist/thumbnail for a YT video after playback starts
-  /// and updates the currentSong + Android Auto / lock-screen MediaItem.
-  void _resolveAndUpdateYoutubeMetadata(String videoId) {
-    final ytDlp = YtDlpService();
-    ytDlp.getVideoInfo(videoId).then((info) {
-      if (info == null) return;
-      // Only update if this video is still the active song.
-      if (_currentSong?.id != videoId) return;
-
-      final title = info['title'] as String? ?? videoId;
-      final artist = info['artist'] as String? ??
-          info['uploader'] as String? ??
-          info['channel'] as String? ??
-          'YouTube';
-      final thumbUrl = info['thumbnailUrl'] as String? ??
-          info['thumbnail'] as String? ??
-          info['coverArt'] as String?;
-
-      final updatedSong = Song(
-        id: videoId,
-        title: title,
-        artist: artist,
-        coverArt: thumbUrl,
-        duration: _currentSong?.duration ?? 0,
-      );
-      _currentSong = updatedSong;
-      _resolvedArtworkUrl = thumbUrl;
-      notifyListeners();
-      _updateAndroidAuto();
-      debugPrint('Android Auto: YT metadata resolved — "$title" by $artist');
-    }).catchError((e) {
-      debugPrint('Android Auto: YT metadata resolution failed (harmless): $e');
-    });
-  }
 
   String? _resolveInitialArtworkUrl(Song? song) {
     if (song == null) return null;
@@ -859,7 +593,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       return _resolvedArtworkUrl;
     }
     if (song.coverArt != null && song.coverArt!.isNotEmpty) {
-      if (song.coverArt!.startsWith('/') || (song.coverArt!.length > 2 && song.coverArt![1] == ':')) {
+      if (song.coverArt!.startsWith('/') ||
+          (song.coverArt!.length > 2 && song.coverArt![1] == ':')) {
         return Uri.file(song.coverArt!).toString();
       }
       return _subsonicService.getCoverArtUrl(song.coverArt, size: 800);
@@ -870,7 +605,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   String? _resolveArtworkUrl() {
     if (_currentSong == null) return null;
     if (_currentSong!.isLocal) {
-      return Uri.file(_currentSong!.coverArt ?? _currentSong!.path ?? '').toString();
+      return Uri.file(_currentSong!.coverArt ?? _currentSong!.path ?? '')
+          .toString();
     }
     if (_resolvedArtworkUrl != null && _resolvedArtworkUrl!.isNotEmpty) {
       return _resolvedArtworkUrl;
@@ -885,8 +621,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (song.isLocal) {
-      _resolvedArtworkUrl = Uri.file(song.coverArt ?? song.path ?? '').toString();
+      // Guard the cache write, not just the notify. Every other branch below
+      // checks the song is still current before writing _resolvedArtworkUrl;
+      // this one did not, so a slow call that resolved after the track had
+      // already changed could stamp the outgoing song's cover over the
+      // incoming one's. That is reachable now that the UPnP auto-advance path
+      // no longer awaits the transition.
       if (_currentSong?.id == song.id) {
+        _resolvedArtworkUrl =
+            Uri.file(song.coverArt ?? song.path ?? '').toString();
         _updateAndroidAuto();
         _updateAllServices();
       }
@@ -907,7 +650,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     final coverArtId = song.coverArt ?? song.id;
 
-    // Search for cached artwork from highest to lowest quality
     for (final sz in [1200, 800, 600, 400, 300, 200]) {
       for (final key in [
         '${coverArtId}_natural_$sz',
@@ -930,7 +672,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
 
-    // Request high quality for Android MediaSession / iOS Now Playing (800px)
     final serverUrl = _subsonicService.getCoverArtUrl(coverArtId, size: 800);
 
     if (!_offlineService.isOfflineMode && serverUrl.isNotEmpty) {
@@ -940,12 +681,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _updateAllServices();
       }
 
-      // Pre-download cover art to disk in background so Android MediaSession can display natively from file://
       try {
         final cacheKey = coverArtId.startsWith('http')
             ? 'yt_thumb_${coverArtId.split('=').first.hashCode}_800'
             : '${coverArtId}_800';
-        final fileInfo = await DefaultCacheManager().downloadFile(serverUrl, key: cacheKey);
+        final fileInfo =
+            await DefaultCacheManager().downloadFile(serverUrl, key: cacheKey);
         if (_currentSong?.id == song.id && fileInfo.file.existsSync()) {
           _resolvedArtworkUrl = Uri.file(fileInfo.file.path).toString();
           _updateAndroidAuto();
@@ -964,9 +705,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         ? _duration
         : Duration(seconds: _currentSong!.duration ?? 0);
 
-    // Update the audio_service handler so lock screen / Control Center /
-    // Android Auto Now Playing info stays accurate regardless of the UI
-    // lifecycle.
     _audioHandler.updateNowPlaying(
       id: _currentSong!.id,
       title: _currentSong!.title,
@@ -976,8 +714,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       duration: effectiveDuration,
     );
 
-    // While rendering on a remote target the local just_audio player is
-    // paused, so push the real playback state to the media session manually.
     if (_isRenderingRemotely || _jukeboxService.enabled) {
       _audioHandler.updateRemotePlaybackState(
         playing: _isPlaying,
@@ -987,6 +723,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     _updateDiscordRpc();
     _updateAllServices();
+    _audioHandler.notifyAutoChildrenChanged([
+      MuslyAudioHandler.mediaIdQueue,
+      AudioService.browsableRootId,
+    ]);
   }
 
   void _updateAllServices() {
@@ -1006,33 +746,23 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       isPlaying: _isPlaying,
     );
     _updateDiscordRpc();
-
-    /*
-    MuslyConnectService().broadcastLocalState(
-      currentSong: _currentSong,
-      isPlaying: _isPlaying,
-      positionSeconds: _position.inSeconds,
-      durationSeconds: effectiveDuration.inSeconds,
-      volume: _volume,
-      shuffleEnabled: _shuffleEnabled,
-      repeatModeIndex: _repeatMode.index,
-      currentIndex: _currentIndex,
-    );
-    */
   }
 
+  @override
   List<Song> get queue => _queue;
+  @override
   int get currentIndex => _currentIndex;
+  @override
   bool get isPlaying => _isPlaying;
   bool get isLoading => _isLoading;
 
-  /// True when audio is playing on a remote renderer (UPnP, Cast).
   bool get isRemotePlayback => _isRenderingRemotely;
   bool get shuffleEnabled => _shuffleEnabled;
   bool get gaplessEnabled => _gaplessEnabled;
   RepeatMode get repeatMode => _repeatMode;
   Duration get position => _position;
   Duration get duration => _duration;
+  @override
   Song? get currentSong => _currentSong;
   bool get hasNext =>
       _queue.isNotEmpty &&
@@ -1049,16 +779,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   RadioStation? get currentRadioStation => _currentRadioStation;
   bool get isPlayingRadio => _isPlayingRadio;
 
-  // Unified position stream: fed by the local audio player in normal mode, or
-  // by UPnP/Cast polling in remote-playback mode.  The UI subscribes to this
-  // instead of directly to _audioPlayer.positionStream so that the progress
-  // bar animates correctly regardless of which playback path is active.
   final _positionController = StreamController<Duration>.broadcast();
   Stream<Duration> get positionStream => _positionController.stream;
 
-  // Subscriptions stored so they can be cancelled before dispose closes the
-  // StreamController, preventing a late just_audio tick from calling add() on
-  // a closed controller.
   StreamSubscription<PlayerState>? _playerStateSub;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<Duration?>? _durationSub;
@@ -1066,15 +789,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   ConcatenatingAudioSource? _concatenatingSource;
 
-  // Fallback timer for Windows where positionStream may not emit reliably
   Timer? _windowsPositionTimer;
   Duration? _lastPolledPosition;
 
-  // Preloading state: tracks the last preloaded song ID to avoid redundant work
   String? _lastPreloadedSongId;
 
-  /// Checks if the currently playing song is nearing its end, and if so,
-  /// triggers background preloading for the next song in the queue.
   void _checkAndPreloadNextSong(Duration position) {
     if (_queue.isEmpty || _currentSong == null || _isRenderingRemotely) return;
     final totalSeconds = _duration.inSeconds > 0
@@ -1085,7 +804,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final secondsRemaining = totalSeconds - position.inSeconds;
     final progressRatio = position.inSeconds / totalSeconds;
 
-    // Start preloading when <= 25 seconds remain, or when 75% of the song has played
     final shouldPreload = (secondsRemaining <= 25 && secondsRemaining > 0) ||
         (progressRatio >= 0.75 && position.inSeconds >= 5);
 
@@ -1121,10 +839,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _preloadSong(Song nextSong) async {
     debugPrint(
-      '[Player Preload] ⚡ Pre-buffering next song: "${nextSong.title}" (${nextSong.id})',
+      '[Player Preload] âš¡ Pre-buffering next song: "${nextSong.title}" (${nextSong.id})',
     );
 
-    // Modern music player design
     if (nextSong.isLocal != true) {
       final cleanId = nextSong.id.replaceFirst('ytmusic://', '');
       if (_subsonicService.isYoutube ||
@@ -1132,21 +849,22 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           nextSong.id.length == 11) {
         unawaited(
           YtDlpService().resolveStreamInfo(cleanId).catchError((e) {
-            debugPrint('[Player Preload] YtDlp pre-resolve error (harmless): $e');
+            debugPrint(
+                '[Player Preload] YtDlp pre-resolve error (harmless): $e');
             return YtStreamInfo(url: '', headers: {});
           }),
         );
       } else {
         unawaited(
           _subsonicService.resolveStreamUrlAsync(nextSong).catchError((e) {
-            debugPrint('[Player Preload] Subsonic pre-resolve error (harmless): $e');
+            debugPrint(
+                '[Player Preload] Subsonic pre-resolve error (harmless): $e');
             return '';
           }),
         );
       }
     }
 
-    // 2. Preload synced lyrics in cache
     if (nextSong.title.isNotEmpty) {
       LrcLibService()
           .searchLyrics(
@@ -1157,7 +875,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           .catchError((_) => null);
     }
 
-    // 3. Preload cover artwork into Flutter image cache (800px)
     if (nextSong.coverArt != null && nextSong.coverArt!.isNotEmpty) {
       final coverUrl =
           _subsonicService.getCoverArtUrl(nextSong.coverArt, size: 800);
@@ -1165,27 +882,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         try {
           final provider = CachedNetworkImageProvider(coverUrl);
           provider.resolve(ImageConfiguration.empty).addListener(
-            ImageStreamListener(
-              (info, sync) {},
-              onError: (dynamic error, StackTrace? stackTrace) {
-                // Silently swallow decode errors
-              },
-            ),
-          );
-          DefaultCacheManager().downloadFile(coverUrl, key: '${nextSong.coverArt}_800').catchError((_) => null as dynamic);
+                ImageStreamListener(
+                  (info, sync) {},
+                  onError: (dynamic error, StackTrace? stackTrace) {},
+                ),
+              );
+          DefaultCacheManager()
+              .downloadFile(coverUrl, key: '${nextSong.coverArt}_800')
+              .catchError((_) => null as dynamic);
         } catch (_) {}
       }
     }
 
-    // Modern music player design
-    if (_subsonicService.isYoutube &&
-        _currentIndex >= _queue.length - 2 &&
-        _currentSong != null) {
-      _fetchAndQueueRadioTracks(_currentSong!).catchError((_) {});
-    }
-    if (_autoDjService.shouldAddSongs(_currentIndex + 1, _queue.length)) {
-      _addAutoDjSongs().catchError((_) {});
-    }
+    _checkAndRefillAutoQueue().catchError((_) {});
   }
 
   double get progress {
@@ -1212,14 +921,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final targetPitch = _pitchCorrection ? 1.0 : _playbackSpeed;
     _pitch = targetPitch.clamp(0.5, 2.0);
 
-    final success = await _audioHandler.setPlaybackParameters(
-      _playbackSpeed,
-      _pitch,
-    );
-    if (!success) {
-      // Fallback to just_audio native setSpeed when pitch plugin is unavailable.
-      await _audioPlayer.setSpeed(_playbackSpeed);
+    await _audioPlayer.setSpeed(_playbackSpeed);
+    try {
+      await _audioPlayer.setPitch(_pitch);
+    } catch (e) {
+      debugPrint('[PlayerProvider] setPitch error: $e');
     }
+
+    try {
+      await _audioHandler.setPlaybackParameters(
+        _playbackSpeed,
+        _pitch,
+      );
+    } catch (_) {}
 
     notifyListeners();
   }
@@ -1227,13 +941,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setPitch(double pitch) async {
     _pitch = pitch.clamp(0.5, 2.0);
 
-    final success = await _audioHandler.setPlaybackParameters(
-      _playbackSpeed,
-      _pitch,
-    );
-    if (!success) {
-      await _audioPlayer.setSpeed(_playbackSpeed);
+    try {
+      await _audioPlayer.setPitch(_pitch);
+    } catch (e) {
+      debugPrint('[PlayerProvider] setPitch error: $e');
     }
+
+    try {
+      await _audioHandler.setPlaybackParameters(
+        _playbackSpeed,
+        _pitch,
+      );
+    } catch (_) {}
 
     notifyListeners();
   }
@@ -1243,13 +962,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final targetPitch = _pitchCorrection ? 1.0 : _playbackSpeed;
     _pitch = targetPitch.clamp(0.5, 2.0);
 
-    final success = await _audioHandler.setPlaybackParameters(
-      _playbackSpeed,
-      _pitch,
-    );
-    if (!success) {
-      await _audioPlayer.setSpeed(_playbackSpeed);
+    try {
+      await _audioPlayer.setPitch(_pitch);
+    } catch (e) {
+      debugPrint('[PlayerProvider] setPitch error: $e');
     }
+
+    try {
+      await _audioHandler.setPlaybackParameters(
+        _playbackSpeed,
+        _pitch,
+      );
+    } catch (_) {}
 
     notifyListeners();
   }
@@ -1312,7 +1036,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _sleepTimerFadePeriodicTimer?.cancel();
     final steps = fadeDurationSeconds.clamp(5, 300);
     const stepDuration = Duration(seconds: 1);
-    final originalVolume = _volume;
+    final originalVolume = _audioPlayer.volume > 0
+        ? _audioPlayer.volume
+        : getEffectiveVolumeForSong(_currentSong);
     int step = 0;
     _sleepTimerFadePeriodicTimer = Timer.periodic(stepDuration, (t) {
       step++;
@@ -1328,7 +1054,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   void _doSleepTimerStop() {
     _sleepTimerFadePeriodicTimer?.cancel();
     _sleepTimerFadePeriodicTimer = null;
-    _audioPlayer.setVolume(_volume);
+    _audioPlayer.setVolume(getEffectiveVolumeForSong(_currentSong));
     pause();
     _sleepTimer = null;
     _sleepTimerEnd = null;
@@ -1340,10 +1066,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   void _initializePlayer() {
     _configureAudioSession();
+    _replayGainService.initialize();
 
     _storageService.getVolume().then((savedVolume) {
       _volume = savedVolume;
-      _audioPlayer.setVolume(_volume);
+      _audioPlayer.setVolume(getEffectiveVolumeForSong(_currentSong));
       notifyListeners();
     });
 
@@ -1352,15 +1079,16 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
     });
 
-    // Resume any playlists that were queued for download but interrupted
-    _offlineService.initialize().then((_) {
+    _offlineIndexed = _offlineService.initialize().then((_) {
       _offlineService.resumeIncompleteDownloads(_subsonicService);
+    }).catchError((Object e) {
+      debugPrint('[Player] Offline index failed: $e');
     });
-
 
     _storageService.getRepeatMode().then((saved) {
       _repeatMode =
           RepeatMode.values[saved.clamp(0, RepeatMode.values.length - 1)];
+      _applyRepeatModeToAudioPlayer();
       notifyListeners();
     });
 
@@ -1371,8 +1099,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     _playerStateSub = _audioPlayer.playerStateStream.listen(
       (state) {
-        // In remote-playback mode the local player is stopped/paused; ignore
-        // its state so it doesn't overwrite the UPnP/Cast-managed values.
         if (_isRenderingRemotely) return;
 
         final wasPlaying = _isPlaying;
@@ -1380,10 +1106,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
         if (wasPlaying != _isPlaying && !_reactivatingSession) {
           debugPrint(
-              '[Player] ${_isPlaying ? '▶ Playing' : '⏸ Paused'} — "${_currentSong?.title ?? 'unknown'}" (${state.processingState.name})');
+              '[Player] ${_isPlaying ? 'â–¶ Playing' : 'â¸ Paused'} â€” "${_currentSong?.title ?? 'unknown'}" (${state.processingState.name})');
 
-          // Start/stop Windows position polling timer
-          if (_isPlaying && Platform.isWindows && !_isRenderingRemotely) {
+          if (_isPlaying && (Platform.isWindows || Platform.isLinux || Platform.isMacOS) && !_isRenderingRemotely) {
             _windowsPositionTimer?.cancel();
             _lastPolledPosition = null;
             _windowsPositionTimer = Timer.periodic(
@@ -1410,14 +1135,21 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
         if (state.processingState == ProcessingState.completed) {
           debugPrint(
-              '[Player] ✓ Song completed: "${_currentSong?.title ?? 'unknown'}"');
+              '[Player] âœ“ Song completed: "${_currentSong?.title ?? 'unknown'}"');
           _onSongComplete().catchError(
               (e) => debugPrint('[Player] _onSongComplete error: $e'));
         }
 
         if (state.processingState == ProcessingState.buffering && !wasPlaying) {
           debugPrint(
-              '[Player] ⟳ Buffering: "${_currentSong?.title ?? 'unknown'}"');
+              '[Player] âŸ³ Buffering: "${_currentSong?.title ?? 'unknown'}"');
+        }
+
+        if (state.processingState == ProcessingState.ready ||
+            (state.playing && !wasPlaying)) {
+          if (!_isFading) {
+            _applyReplayGain(_currentSong).catchError((_) {});
+          }
         }
 
         if (wasPlaying != _isPlaying && !_reactivatingSession) {
@@ -1433,8 +1165,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     Duration? lastSystemUpdate;
     _positionSub = _audioPlayer.positionStream.listen(
       (position) {
-        // In remote-playback mode the local player sits idle at position zero;
-        // ignore its ticks so they don't overwrite the UPnP/Cast position.
         if (_isRenderingRemotely) return;
 
         _position = position;
@@ -1443,7 +1173,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _checkCrossfade(position);
 
         if (lastSystemUpdate == null ||
-            (position.inMilliseconds - lastSystemUpdate!.inMilliseconds).abs() > 1000) {
+            (position.inMilliseconds - lastSystemUpdate!.inMilliseconds).abs() >
+                1000) {
           lastSystemUpdate = position;
           _updateAllServices();
         }
@@ -1455,8 +1186,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     _durationSub = _audioPlayer.durationStream.listen(
       (duration) {
-        // In remote-playback mode the local player has no loaded track; ignore
-        // its duration so it doesn't zero out the UPnP/Cast duration.
         if (_isRenderingRemotely) return;
 
         _duration = duration ?? Duration.zero;
@@ -1474,6 +1203,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             index != _currentIndex &&
             !_isRenderingRemotely &&
             _concatenatingSource != null) {
+          if (index >= 0 && index < _queue.length) {
+            _applyReplayGain(_queue[index]).catchError((_) {});
+          }
           _onCurrentIndexChanged(index).catchError((e) {
             debugPrint('[Player] _onCurrentIndexChanged error: $e');
           });
@@ -1485,21 +1217,21 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  /// Configures the Android AudioAttributes used by the underlying
-  /// AudioTrack/ExoPlayer (music content type/usage). This does NOT drive
-  /// audio focus — `AndroidSystemService`/`AndroidSystemPlugin.kt` is the sole
-  /// owner of focus acquisition/release on Android (see [_ensureAudioFocus],
-  /// [onAudioFocusGain] wiring below, and `audio_handler.dart`, which disables
-  /// just_audio's own automatic session-activation/interruption handling on
-  /// Android to avoid two systems fighting over the same responsibility).
   bool _wasPlayingBeforeInterruption = false;
   bool _isManuallyPaused = false;
+
+  /// Set by stop() and cleared when play() starts, so a stop that lands while
+  /// play() is loading the track wins. Separate from [_isManuallyPaused]:
+  /// playSong() starts playback without play(), so that flag would stay set
+  /// and block resuming after the next call or navigation prompt.
+  bool _stopRequested = false;
 
   Future<void> _fadeOutAndPause() async {
     try {
       if (!_isPlaying) return;
-      final currentVol = _audioPlayer.volume > 0 ? _audioPlayer.volume : _volume;
-      // Quick gentle fade out
+      final currentVol =
+          _audioPlayer.volume > 0 ? _audioPlayer.volume : _volume;
+
       await _audioPlayer.setVolume((currentVol * 0.4).clamp(0.0, 1.0));
       await Future.delayed(const Duration(milliseconds: 100));
       await _audioPlayer.setVolume(0.0);
@@ -1507,7 +1239,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _isPlaying = false;
       notifyListeners();
       _updateAndroidAuto();
-      // Restore normal effective volume so the track is unmuted for playback
+
       await _applyReplayGain(_currentSong);
     } catch (_) {
       await _audioPlayer.pause();
@@ -1548,7 +1280,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       debugPrint('[Player] AudioSession configured for music playback');
 
       session.interruptionEventStream.listen((event) async {
-        debugPrint('[Player AudioSession] Interruption: begin=${event.begin}, type=${event.type}');
+        debugPrint(
+            '[Player AudioSession] Interruption: begin=${event.begin}, type=${event.type}');
         if (event.begin) {
           if (_isPlaying) {
             _wasPlayingBeforeInterruption = true;
@@ -1592,41 +1325,30 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _onSongComplete() async {
-    if (_currentSong != null && _currentSong!.isLocal != true) {
-      // fix #207: only scrobble if the song was played long enough
-      if (_canScrobble(_currentSong!)) {
-        _subsonicService.scrobble(_currentSong!.id, submission: true).catchError((
-          e,
-        ) {
-          _offlineService.queueScrobble(_currentSong!.id, submission: true);
-        });
-      }
-    }
+    retireCurrentTrack();
 
-    if (_currentSong != null && _recommendationService != null) {
-      _recommendationService!.trackSongPlay(
-        _currentSong!,
-        durationPlayed: _duration.inSeconds,
-        completed: true,
-      );
-    }
-
-    // ── Check 50 Songs Milestone ──────────────────────────────────────────
-    _check50SongsMilestone().catchError((e) => debugPrint('[Player] Milestone check error: $e'));
+    _check50SongsMilestone()
+        .catchError((e) => debugPrint('[Player] Milestone check error: $e'));
 
     if (_sleepTimerEndCurrentSong) {
       _doSleepTimerStop();
       return;
     }
 
-    if (_concatenatingSource != null) {
-      // With ConcatenatingAudioSource this only fires at the very end
-      // of the queue when LoopMode is off.
+    if (_concatenatingSource != null && !_isRenderingRemotely) {
+      if (_repeatMode == RepeatMode.one) {
+        await seek(Duration.zero);
+        await play();
+        return;
+      } else if (_repeatMode == RepeatMode.all && _queue.isNotEmpty) {
+        await _audioPlayer.seek(Duration.zero, index: 0);
+        await play();
+        return;
+      }
       await _handleEndOfQueue();
       return;
     }
 
-    // Fallback for single-song mode
     if (_repeatMode == RepeatMode.one ||
         (_repeatMode == RepeatMode.all && _queue.length == 1)) {
       await seek(Duration.zero);
@@ -1634,18 +1356,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     } else if (_currentIndex < _queue.length - 1 ||
         _repeatMode == RepeatMode.all ||
         _shuffleEnabled) {
-      if (_subsonicService.isYoutube && _currentIndex >= _queue.length - 2 && _currentSong != null) {
-        _fetchAndQueueRadioTracks(_currentSong!).catchError((_) {});
-      }
+      _checkAndRefillAutoQueue().catchError((_) {});
       await skipNext();
-    } else if (_subsonicService.isYoutube && _currentSong != null) {
-      final moreSimilar = await _subsonicService.getSimilarSongs(_currentSong!.id, count: 20);
-      final existingIds = _queue.map((s) => s.id).toSet();
-      final toAdd = moreSimilar.where((s) => !existingIds.contains(s.id)).toList();
-      if (toAdd.isNotEmpty) {
-        _queue.addAll(toAdd);
-        notifyListeners();
-        _saveQueueState();
+    } else if (_isRadioQueue || _autoDjService.isEnabled) {
+      await _checkAndRefillAutoQueue();
+      if (_currentIndex < _queue.length - 1) {
         await skipNext();
       } else {
         await _handleEndOfQueue();
@@ -1656,12 +1371,38 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _handleEndOfQueue() async {
-    if (_autoDjService.isEnabled) {
-      await _addAutoDjSongs();
+    if (_autoDjService.isEnabled || _isRadioQueue) {
+      await _checkAndRefillAutoQueue();
 
       if (_currentIndex < _queue.length - 1) {
         await skipToIndex(_currentIndex + 1);
       }
+    }
+  }
+
+  Future<void> _checkAndRefillAutoQueue() async {
+    if (_isRefillingQueue) return;
+    final bool shouldRefillAutoDj = _autoDjService.isEnabled &&
+        _autoDjService.shouldAddSongs(_currentIndex, _queue.length);
+    final bool shouldRefillRadio =
+        _isRadioQueue && (_queue.length - _currentIndex <= 3);
+
+    if (!shouldRefillAutoDj && !shouldRefillRadio) return;
+
+    _isRefillingQueue = true;
+    try {
+      if (shouldRefillAutoDj) {
+        await _addAutoDjSongs();
+      } else if (shouldRefillRadio) {
+        final seedSong = _queue.isNotEmpty ? _queue.last : _currentSong;
+        if (seedSong != null) {
+          await _fetchAndQueueRadioTracks(seedSong, isRefill: true);
+        }
+      }
+    } catch (e) {
+      debugPrint('[Player] _checkAndRefillAutoQueue error: $e');
+    } finally {
+      _isRefillingQueue = false;
     }
   }
 
@@ -1670,24 +1411,24 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     final alreadyShown = await _storageService.is50SongsMilestoneShown();
 
     if (count >= 50 && !alreadyShown) {
-      final isForeground = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      final isForeground =
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
       if (isForeground) {
         await _storageService.set50SongsMilestoneShown(true);
         await _storageService.set50SongsMilestonePending(false);
         await pause();
         onMilestone50Triggered?.call();
       } else {
-        // App is in background or screen is off: flag as pending for next foreground play
         await _storageService.set50SongsMilestonePending(true);
       }
     }
   }
 
-  /// Checks if a 50-song milestone was reached while backgrounded and triggers now that app is foregrounded.
   Future<void> checkPending50Milestone() async {
     final isPending = await _storageService.is50SongsMilestonePending();
     final isShown = await _storageService.is50SongsMilestoneShown();
-    final isForeground = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final isForeground =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
     if (isPending && !isShown && isForeground) {
       await _storageService.set50SongsMilestoneShown(true);
@@ -1697,8 +1438,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Plays a single song immediately and automatically populates the queue with similar / radio songs in the background.
   Future<void> playSongWithRadio(Song song) async {
+    _isRadioQueue = true;
     await playSong(song);
 
     _fetchAndQueueRadioTracks(song).catchError((e) {
@@ -1706,13 +1447,49 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _fetchAndQueueRadioTracks(Song song) async {
-    if (_currentSong?.id != song.id) return;
+  Future<void> _fetchAndQueueRadioTracks(Song song,
+      {bool isRefill = false}) async {
+    if (!isRefill && _currentSong?.id != song.id) return;
     try {
-      final similar = await _subsonicService.getSimilarSongs(song.id, count: 25);
-      if (similar.isNotEmpty && _currentSong?.id == song.id) {
+      List<Song> similar =
+          await _subsonicService.getSimilarSongs(song.id, count: 25);
+
+      if (similar.isEmpty &&
+          song.genre != null &&
+          song.genre!.trim().isNotEmpty) {
+        try {
+          similar = await _subsonicService.getRandomSongs(
+              size: 25, genre: song.genre!.trim());
+        } catch (_) {}
+      }
+
+      if (similar.isEmpty &&
+          song.artistId != null &&
+          song.artistId!.trim().isNotEmpty) {
+        try {
+          similar = await _subsonicService.getArtistTopSongs(song.artistId!,
+              count: 25);
+        } catch (_) {}
+      }
+      if (similar.isEmpty &&
+          song.artist != null &&
+          song.artist!.trim().isNotEmpty) {
+        try {
+          final res = await _subsonicService.search(song.artist!);
+          similar = res.songs.where((s) => s.id != song.id).toList();
+        } catch (_) {}
+      }
+
+      if (similar.isEmpty) {
+        try {
+          similar = await _subsonicService.getRandomSongs(size: 25);
+        } catch (_) {}
+      }
+
+      if (similar.isNotEmpty) {
         final existingIds = _queue.map((s) => s.id).toSet();
-        final toAdd = similar.where((s) => !existingIds.contains(s.id)).toList();
+        final toAdd =
+            similar.where((s) => !existingIds.contains(s.id)).toList();
         if (toAdd.isNotEmpty) {
           _queue.addAll(toAdd);
           if (_concatenatingSource != null && !_isRenderingRemotely) {
@@ -1721,13 +1498,18 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
                 final source = await _buildAudioSourceForSong(s);
                 _concatenatingSource!.add(source);
               } catch (e) {
-                debugPrint('Error adding radio song to concatenating source: $e');
+                debugPrint(
+                    'Error adding radio song to concatenating source: $e');
               }
             }
           }
+          if (_upnpService.isConnected && _currentIndex + 1 < _queue.length) {
+            _queueNextSongForUpnp(_queue[_currentIndex + 1]).catchError((_) {});
+          }
           notifyListeners();
           _saveQueueState();
-          debugPrint('[Player] Radio queue populated with ${toAdd.length} similar songs for "${song.title}"');
+          debugPrint(
+              '[Player] Auto queue refilled with ${toAdd.length} similar songs based on "${song.title}"');
         }
       }
     } catch (e) {
@@ -1735,6 +1517,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  @override
   Future<void> playSong(
     Song song, {
     List<Song>? playlist,
@@ -1754,7 +1537,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _isPlayingRadio = false;
     _currentRadioStation = null;
 
-    // Jukebox mode: send to server instead of playing locally.
     if (_jukeboxService.enabled) {
       final targetPlaylist = (playlist ?? [song]).toList();
       final targetIndex = startIndex ??
@@ -1775,7 +1557,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     debugPrint(
-        '[Player] ▶ playSong: "${song.title}" by ${song.artist ?? 'unknown'} (id=${song.id} local=${song.isLocal})');
+        '[Player] â–¶ playSong: "${song.title}" by ${song.artist ?? 'unknown'} (id=${song.id} local=${song.isLocal})');
     _isLoading = true;
     notifyListeners();
 
@@ -1791,10 +1573,16 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
         }
 
-        if (isSameQueue && _concatenatingSource != null && !_isRenderingRemotely) {
+        if (isSameQueue &&
+            _concatenatingSource != null &&
+            !_isRenderingRemotely) {
           final targetIndex =
               startIndex ?? playlist.indexWhere((s) => s.id == song.id);
           if (targetIndex != -1 && targetIndex != _currentIndex) {
+            _isCrossfadingOut = false;
+            if (targetIndex >= 0 && targetIndex < _queue.length) {
+              _applyReplayGain(_queue[targetIndex]).catchError((_) {});
+            }
             await _audioPlayer.seek(Duration.zero, index: targetIndex);
             return;
           } else if (targetIndex == _currentIndex && !_isPlaying) {
@@ -1819,18 +1607,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _lastPreloadedSongId = null;
       _resolvedArtworkUrl = _resolveInitialArtworkUrl(song);
       _position = Duration.zero;
-      // fix #207: reset playback-time tracking so scrobble threshold is
-      // measured from the start of this song's playback, not carried over.
+
       _resetScrobbleTracking(song);
       notifyListeners();
       _saveQueueState();
 
-      // Immediately push to Android Auto / MediaSession so lockscreen/notification updates on frame 0
       _updateAndroidAuto();
 
       _refreshArtworkUrl().catchError((_) {});
 
-      // Pre-warm the next song in the queue in background
       Timer(const Duration(milliseconds: 1200), () {
         final next = _getNextSongToPreload();
         if (next != null && next.id != song.id) {
@@ -1839,16 +1624,20 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       });
 
       if (_castService.isConnected) {
+        _castWasPlaying = false;
         if (_audioPlayer.playing) await _audioPlayer.stop();
 
-        final playUrl = song.isLocal == true
+        final playUrl = song.isLocal == true && song.path != null
             ? Uri.file(song.path!).toString()
             : await _subsonicService.resolveStreamUrlAsync(song);
         final coverUrl = song.isLocal == true && song.coverArt != null
             ? song.coverArt!
-            : _subsonicService.getCoverArtUrl(song.coverArt ?? song.id, size: 800);
+            : _subsonicService.getCoverArtUrl(song.coverArt ?? song.id,
+                size: 800);
+        final mimeType =
+            song.contentType ?? UpnpService.mimeTypeFromSuffix(song.suffix);
 
-        await _castService.loadMedia(
+        final success = await _castService.loadMedia(
           url: playUrl,
           title: song.title,
           artist: song.artist ?? 'Unknown Artist',
@@ -1857,26 +1646,58 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           trackNumber: song.track,
           duration:
               song.duration != null ? Duration(seconds: song.duration!) : null,
+          playPosition: initialPosition ?? Duration.zero,
+          contentType: mimeType,
           autoPlay: true,
         );
-        _isRenderingRemotely = true;
-        _isPlaying = true;
+
+        if (song.isLocal != true) {
+          if (_offlineService.isOfflineMode) {
+            _offlineService.queueScrobble(song.id, submission: false);
+          } else {
+            _subsonicService
+                .scrobble(song.id, submission: false)
+                .catchError((e) {
+              _offlineService.queueScrobble(song.id, submission: false);
+            });
+          }
+        }
+
+        _isPlaying = success;
+        _isLoading = false;
+        if (initialPosition != null && initialPosition > Duration.zero) {
+          _position = initialPosition;
+          _positionController.add(initialPosition);
+        }
+        notifyListeners();
+        _updateAllServices();
+        _updateAndroidAuto();
+        return;
       } else if (_upnpService.isConnected) {
-        // Reset before sending Stop so a poll that fires mid-load can't
-        // mistake the STOPPED state for a natural track end and advance twice.
+        // Claim this switch. Each await below lets another press start a
+        // second pipeline; without a token an older one's Stop can land after
+        // a newer one's Play, leaving the renderer on a track nobody asked for.
+        final switchGeneration = ++_remoteSwitchGeneration;
+        bool superseded() {
+          if (switchGeneration == _remoteSwitchGeneration) return false;
+          debugPrint('UPnP: switch #$switchGeneration superseded by '
+              '#$_remoteSwitchGeneration â€” abandoning "${song.title}"');
+          return true;
+        }
+
         _upnpWasPlaying = false;
         debugPrint(
           'UPnP: playSong() taking UPnP branch, isConnected=${_upnpService.isConnected}',
         );
         if (_audioPlayer.playing) await _audioPlayer.stop();
+        if (superseded()) return;
 
         final playUrl = song.isLocal == true && song.path != null
             ? Uri.file(song.path!).toString()
             : await _subsonicService.resolveStreamUrlAsync(song);
+        if (superseded()) return;
 
         try {
-          // Resolve the MIME type so strict UPnP renderers (e.g. moode /
-          // upmpdcli with "check metadata" on) can validate protocolInfo.
           final mimeType =
               song.contentType ?? UpnpService.mimeTypeFromSuffix(song.suffix);
           final success = await _upnpService.loadAndPlay(
@@ -1890,6 +1711,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             durationSecs: song.duration,
             contentType: mimeType,
           );
+          if (superseded()) return;
           if (!success) {
             _upnpService.disconnect();
             debugPrint(
@@ -1897,29 +1719,45 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             return;
           }
         } catch (e) {
+          // A superseded switch must not tear down the connection a newer one
+          // is using.
+          if (superseded()) return;
           _upnpService.disconnect();
           debugPrint('UPnP playback failed, disconnected: $e');
           rethrow;
         }
-        _isRenderingRemotely = true;
+        _currentUpnpTrackUrl = UpnpService.canonicalUri(playUrl);
+        // Anything pre-queued belonged to the track we just replaced.
+        _nextUpnpTrackUrl = null;
         _isPlaying = true;
-      } else {
-        _isRenderingRemotely = false;
+        _isLoading = false;
+        if (initialPosition != null && initialPosition > Duration.zero) {
+          _position = initialPosition;
+          _positionController.add(initialPosition);
+          await _upnpService.seek(initialPosition);
+        }
+        notifyListeners();
+        _updateAllServices();
+        _updateAndroidAuto();
 
-        // Modern music player design
-        // Modern music player design
+        if (_currentIndex + 1 < _queue.length) {
+          _queueNextSongForUpnp(_queue[_currentIndex + 1]).catchError((_) {});
+        }
+        return;
+      } else {
+        _isCrossfadingOut = false;
+        _localSourceStale = false;
+
         final youtubeSource = song.isLocal != true
             ? await _subsonicService.getYoutubeAudioSource(song)
             : null;
 
         if (youtubeSource != null) {
-          // Modern music player design
           _concatenatingSource = null;
           await _audioPlayer.setAudioSource(youtubeSource);
-          _applyReplayGain(song).catchError((_) {});
+          await _applyReplayGain(song);
           await _ensureAudioFocus(() => _audioPlayer.play());
         } else if (_subsonicService.isYoutube) {
-          // Modern music player design
           _concatenatingSource = null;
           final String playUrl;
           if (song.isLocal == true && song.path != null) {
@@ -1933,14 +1771,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             }
           }
           await _audioPlayer.setUrl(playUrl);
-          _applyReplayGain(song).catchError((_) {});
+          await _applyReplayGain(song);
           await _ensureAudioFocus(() => _audioPlayer.play());
         } else if (_gaplessEnabled) {
-          // Build ConcatenatingAudioSource for gapless playback
           try {
             await _buildAndSetConcatenatingSource(initialIndex: _currentIndex);
           } catch (e) {
-            // Android 16 / Media3 first-play workaround
             if (!_hasPlayedOnce) {
               debugPrint(
                 'First playback failed (Android 16 Media3 issue), retrying: $e',
@@ -1953,10 +1789,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
               rethrow;
             }
           }
-          _applyReplayGain(song).catchError((_) {});
+          await _applyReplayGain(song);
           await _ensureAudioFocus(() => _audioPlayer.play());
         } else {
-          // Gapless disabled — single-song mode
           final String playUrl;
           if (song.isLocal == true && song.path != null) {
             playUrl = Uri.file(song.path!).toString();
@@ -1965,7 +1800,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             if (offlinePath != null) {
               playUrl = 'file://$offlinePath';
             } else {
-              // Apply transcoding settings if enabled
               final maxBitRate = _transcodingService.enabled
                   ? _transcodingService.currentBitRate
                   : null;
@@ -1976,22 +1810,27 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
                   maxBitRate: maxBitRate, format: format);
             }
           }
-          // Cache remote streams locally so seeking works even when the
-          // server transcodes and doesn't support HTTP range requests (#170).
+
           if (song.isLocal == true ||
               _offlineService.getLocalPath(song.id) != null) {
             await _audioPlayer.setUrl(playUrl);
-          } else {
+          } else if (_transcodingService.enabled && !_gaplessEnabled) {
             final cacheDir = await getTemporaryDirectory();
             final cacheFile = File(
               '${cacheDir.path}/musly_stream_${song.id.hashCode}.tmp',
             );
-            // ignore: experimental_member_use
+
             await _audioPlayer.setAudioSource(
-              // ignore: experimental_member_use
               LockCachingAudioSource(
                 Uri.parse(playUrl),
                 cacheFile: cacheFile,
+                tag: song.id,
+              ),
+            );
+          } else {
+            await _audioPlayer.setAudioSource(
+              AudioSource.uri(
+                Uri.parse(playUrl),
                 tag: song.id,
               ),
             );
@@ -2031,7 +1870,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       _updateAndroidAuto();
     } catch (e) {
-      debugPrint('[Player] ✗ Error playing song "${song.title}": $e');
+      debugPrint('[Player] âœ— Error playing song "${song.title}": $e');
       _isPlaying = false;
       _position = Duration.zero;
       _updateAndroidAuto();
@@ -2055,7 +1894,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _queue = [];
       _currentIndex = -1;
       _isPlayingRadio = true;
-      _isRenderingRemotely = false; // radio always plays locally
       _currentRadioStation = station;
       _position = Duration.zero;
       _duration = Duration.zero;
@@ -2102,8 +1940,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-
-
   void _updateSystemServicesForRadio(RadioStation station) {
     _windowsService.updatePlaybackState(
       song: null,
@@ -2114,17 +1950,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  @override
   Future<void> play() async {
     _isManuallyPaused = false;
+    _stopRequested = false;
     _wasPlayingBeforeInterruption = false;
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      _isPlaying = true;
-      notifyListeners();
-      MuslyConnectService().sendCommand(ConnectCommandType.play);
-      return;
-    }
-    */
+
     if (_jukeboxService.enabled) {
       _isPlaying = true;
       notifyListeners();
@@ -2136,32 +1967,64 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _isPlaying = true;
       notifyListeners();
       _updateAndroidAuto();
-      await _castService.play();
+      if (_currentSong != null && _castService.mediaState.title == null) {
+        await playSong(_currentSong!, initialPosition: _position);
+      } else {
+        await _castService.play();
+      }
+      return;
     } else if (_upnpService.isConnected) {
       _isPlaying = true;
       notifyListeners();
       _updateAndroidAuto();
-      await _upnpService.play();
+      if (_upnpService.pollingSuspended) {
+        await _resumeIdleRenderer();
+      } else {
+        await _upnpService.play();
+      }
+      return;
     } else {
       _isPlaying = true;
       notifyListeners();
       _updateAndroidAuto();
 
-      // After app restart or if player went idle/empty, prepare it first.
       if (_currentSong != null &&
-          (_audioPlayer.audioSource == null ||
+          (_localSourceStale ||
+              _audioPlayer.audioSource == null ||
               _audioPlayer.processingState == ProcessingState.idle ||
               _audioPlayer.processingState == ProcessingState.completed)) {
         await _prepareCurrentSong();
       }
+      // Nothing to play (empty queue) or the track failed to load. Calling
+      // play() anyway leaves just_audio "playing" an empty player: the media
+      // session then shows a pause button that does nothing, and a car or
+      // watch play/pause press, which audio_service turns into a toggle, has
+      // nothing to pause. A radio station has no current song: just_audio
+      // reloads its stream itself when play() is called after a stop.
+      if (!_isPlayingRadio &&
+          _audioPlayer.processingState == ProcessingState.idle) {
+        _isPlaying = false;
+        notifyListeners();
+        _updateAndroidAuto();
+        return;
+      }
+      // A pause or stop that arrived while the track was loading wins: it had
+      // nothing to act on yet. Media commands held at startup arrive together.
+      // Checked before taking audio focus, which would pause another app, and
+      // again before each play below.
+      if (_isManuallyPaused || _stopRequested) return;
       await _ensureAudioFocus(() async {
         try {
+          await _applyReplayGain(_currentSong);
+          if (_isManuallyPaused || _stopRequested) return;
           await _audioPlayer.play();
           await _fadeIn();
         } catch (e) {
           debugPrint('Error playing audio: $e, attempting recovery...');
           if (_currentSong != null) {
             await _prepareCurrentSong();
+            await _applyReplayGain(_currentSong);
+            if (_isManuallyPaused || _stopRequested) return;
             await _audioPlayer.play();
             await _fadeIn();
           }
@@ -2176,59 +2039,30 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pause() async {
     _isManuallyPaused = true;
     _wasPlayingBeforeInterruption = false;
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      _isPlaying = false;
-      notifyListeners();
-      MuslyConnectService().sendCommand(ConnectCommandType.pause);
-      return;
-    }
-    */
+
+    _isPlaying = false;
+    notifyListeners();
+    _updateAndroidAuto();
+
     if (_jukeboxService.enabled) {
-      _isPlaying = false;
-      notifyListeners();
-      _updateAndroidAuto();
       await _jukeboxService.pause(_subsonicService);
-      return;
     }
     if (_castService.isConnected) {
-      _isPlaying = false;
-      notifyListeners();
-      _updateAndroidAuto();
       await _castService.pause();
-    } else if (_upnpService.isConnected) {
-      _isPlaying = false;
-      notifyListeners();
-      _updateAndroidAuto();
+    }
+    if (_upnpService.isConnected) {
       await _upnpService.pause();
-    } else {
-      _isPlaying = false;
-      notifyListeners();
-      _updateAndroidAuto();
+    }
 
-      try {
-        await _fadeOut(onComplete: () async {
-          await _audioPlayer.pause();
-        });
-      } catch (e) {
+    try {
+      await _fadeOut(onComplete: () async {
         await _audioPlayer.pause();
-      }
-
-      _isPlaying = false;
-      notifyListeners();
-      _updateAndroidAuto();
-      // Intentionally do NOT abandon audio focus here: pause() is also
-      // invoked in reaction to a transient OS focus loss (e.g. an incoming
-      // call, via onAudioFocusLossTransient). Abandoning would unregister
-      // our AudioFocusRequest and its listener, so the OS's AUDIOFOCUS_GAIN
-      // callback telling us the call ended — delivered to that SAME
-      // request — would never arrive. Keeping focus while paused matches
-      // standard Android media-app behavior; stop() below is the actual
-      // "done with playback" signal that releases focus for other apps.
+      });
+    } catch (e) {
+      await _audioPlayer.pause();
     }
   }
 
-  /// Forcibly pauses the local audio player engine (e.g. during playback transfer).
   Future<void> pauseLocal() async {
     try {
       await _audioPlayer.pause();
@@ -2237,84 +2071,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /*
-  Timer? _muslyConnectPositionTimer;
-
-  void _onMuslyConnectStateChanged() {
-    final connect = MuslyConnectService();
-    if (connect.isControllingRemoteDevice) {
-      final dev = connect.activeRemoteDevice;
-      if (dev != null) {
-        if (dev.currentSong != null && dev.currentSong?.id != _currentSong?.id) {
-          _currentSong = dev.currentSong;
-          _currentIndex = dev.currentIndex >= 0 ? dev.currentIndex : _currentIndex;
-          _resolvedArtworkUrl = _resolveArtworkUrl();
-          _updateAndroidAuto();
-        }
-        _isPlaying = dev.isPlaying;
-        _position = Duration(seconds: dev.positionSeconds);
-        _duration = Duration(seconds: dev.durationSeconds);
-        _volume = dev.volume;
-        _shuffleEnabled = dev.shuffleEnabled;
-        _repeatMode = RepeatMode.values[dev.repeatModeIndex.clamp(0, RepeatMode.values.length - 1)];
-        if (!_positionController.isClosed) {
-          _positionController.add(_position);
-        }
-        _syncMuslyConnectPositionTimer(dev.isPlaying);
-
-        // Keep Android media session / notification / lockscreen live and accurate
-        _audioHandler.updateNowPlaying(
-          id: _currentSong?.id ?? '',
-          title: _currentSong?.title ?? dev.currentSongTitle ?? '',
-          artist: _currentSong?.artist ?? dev.currentSongArtist,
-          album: _currentSong?.album,
-          artworkUrl: _resolvedArtworkUrl,
-          duration: _duration,
-        );
-        _audioHandler.updateRemotePlaybackState(
-          playing: _isPlaying,
-          position: _position,
-        );
-
-        notifyListeners();
-      }
-    } else {
-      _muslyConnectPositionTimer?.cancel();
-      _muslyConnectPositionTimer = null;
-    }
-  }
-
-  void _syncMuslyConnectPositionTimer(bool isPlaying) {
-    _muslyConnectPositionTimer?.cancel();
-    if (isPlaying && MuslyConnectService().isControllingRemoteDevice) {
-      _muslyConnectPositionTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-        if (!MuslyConnectService().isControllingRemoteDevice || !_isPlaying) {
-          _muslyConnectPositionTimer?.cancel();
-          return;
-        }
-        final newPos = _position + const Duration(milliseconds: 250);
-        if (_duration > Duration.zero && newPos > _duration) {
-          _position = _duration;
-        } else {
-          _position = newPos;
-        }
-        if (!_positionController.isClosed) {
-          _positionController.add(_position);
-        }
-        _audioHandler.updateRemotePlaybackState(
-          playing: _isPlaying,
-          position: _position,
-        );
-      });
-    }
-  }
-  */
-
   Future<void> stop() async {
+    // Like a pause, a stop wins over a local play() still loading the track.
+    _stopRequested = true;
     if (_castService.isConnected) {
       await _castService.stop();
     } else if (_upnpService.isConnected) {
-      _upnpWasPlaying = false; // prevent poll from misreading the STOPPED state
+      _upnpWasPlaying = false;
       await _upnpService.stop();
     } else {
       await _audioPlayer.stop();
@@ -2326,8 +2089,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _updateAndroidAuto();
   }
 
-  // ── Fade In/Out ────────────────────────────────────────────────────────────
-
   void _stopFade() {
     _fadeTimer?.cancel();
     _fadeTimer = null;
@@ -2337,15 +2098,17 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _fadeIn() async {
     _stopFade();
 
+    final targetVolume = getEffectiveVolumeForSong(_currentSong);
+
     if (!_fadeSettingsService.getFadeEnabled()) {
-      await _audioPlayer.setVolume(_volume);
+      await _audioPlayer.setVolume(targetVolume);
       return;
     }
 
     final fadeDurationMs = _fadeSettingsService.getFadeDurationMs();
     final steps = 20;
     final stepDurationMs = fadeDurationMs ~/ steps;
-    final volumeStep = _volume / steps;
+    final volumeStep = targetVolume / steps;
 
     _isFading = true;
     await _audioPlayer.setVolume(0.0);
@@ -2360,7 +2123,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
       currentStep++;
       final newVolume = volumeStep * currentStep;
-      await _audioPlayer.setVolume(newVolume.clamp(0.0, _volume));
+      await _audioPlayer.setVolume(newVolume.clamp(0.0, targetVolume));
     });
   }
 
@@ -2405,15 +2168,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-
-
   Future<void> togglePlayPause() async {
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      MuslyConnectService().sendCommand(ConnectCommandType.togglePlayPause);
-      return;
-    }
-    */
     if (_isPlaying) {
       await pause();
     } else {
@@ -2424,22 +2179,28 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> seek(Duration position) async {
     _position = position;
     notifyListeners();
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      MuslyConnectService().sendCommand(ConnectCommandType.seek, {'seconds': position.inSeconds});
-      return;
-    }
-    */
+
     if (_jukeboxService.enabled) {
-      // Jukebox doesn't support seek by position; ignore.
       return;
     }
     if (_castService.isConnected) {
+      _position = position;
+      _positionController.add(position);
+      notifyListeners();
       await _castService.seek(position);
+      return;
     } else if (_upnpService.isConnected) {
+      _position = position;
+      _positionController.add(position);
+      notifyListeners();
       await _upnpService.seek(position);
+      return;
     } else {
-      await _audioPlayer.seek(position);
+      if (_concatenatingSource != null && _currentIndex >= 0) {
+        await _audioPlayer.seek(position, index: _currentIndex);
+      } else {
+        await _audioPlayer.seek(position);
+      }
     }
   }
 
@@ -2451,12 +2212,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> skipNext() async {
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      MuslyConnectService().sendCommand(ConnectCommandType.next);
-      return;
-    }
-    */
     if (_currentSong != null && _recommendationService != null) {
       final played = _position.inSeconds;
       final total = _duration.inSeconds;
@@ -2476,11 +2231,12 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
 
-    if (_autoDjService.shouldAddSongs(_currentIndex, _queue.length)) {
-      await _addAutoDjSongs();
+    if (_autoDjService.shouldAddSongs(_currentIndex, _queue.length) ||
+        (_isRadioQueue && _queue.length - _currentIndex <= 3)) {
+      _checkAndRefillAutoQueue().catchError((_) {});
     }
 
-    if (_concatenatingSource != null) {
+    if (_concatenatingSource != null && !_isRenderingRemotely) {
       if (_shuffleEnabled && _queue.length > 1) {
         _shuffleHistory.add(_currentSong!.id);
         if (_shuffleHistory.length > 50) _shuffleHistory.removeAt(0);
@@ -2491,6 +2247,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         await _audioPlayer.seek(Duration.zero, index: next);
       } else if (_currentIndex < _queue.length - 1) {
         await _audioPlayer.seek(Duration.zero, index: _currentIndex + 1);
+      } else if (_isRadioQueue || _autoDjService.isEnabled) {
+        await _checkAndRefillAutoQueue();
+        if (_currentIndex < _queue.length - 1) {
+          await _audioPlayer.seek(Duration.zero, index: _currentIndex + 1);
+        }
       } else if (_repeatMode == RepeatMode.all) {
         await _audioPlayer.seek(Duration.zero, index: 0);
       }
@@ -2506,14 +2267,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       } while (next == _currentIndex);
       await skipToIndex(next);
     } else if (_currentIndex < _queue.length - 1) {
-      if (_subsonicService.isYoutube && _currentIndex >= _queue.length - 2 && _currentSong != null) {
-        _fetchAndQueueRadioTracks(_currentSong!).catchError((_) {});
-      }
+      _checkAndRefillAutoQueue().catchError((_) {});
       await skipToIndex(_currentIndex + 1);
+    } else if (_isRadioQueue || _autoDjService.isEnabled) {
+      await _checkAndRefillAutoQueue();
+      if (_currentIndex < _queue.length - 1) {
+        await skipToIndex(_currentIndex + 1);
+      }
     } else if (_subsonicService.isYoutube && _currentSong != null) {
-      final moreSimilar = await _subsonicService.getSimilarSongs(_currentSong!.id, count: 20);
+      final moreSimilar =
+          await _subsonicService.getSimilarSongs(_currentSong!.id, count: 20);
       final existingIds = _queue.map((s) => s.id).toSet();
-      final toAdd = moreSimilar.where((s) => !existingIds.contains(s.id)).toList();
+      final toAdd =
+          moreSimilar.where((s) => !existingIds.contains(s.id)).toList();
       if (toAdd.isNotEmpty) {
         _queue.addAll(toAdd);
         notifyListeners();
@@ -2542,7 +2308,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
       if (songsToAdd.isNotEmpty) {
         _queue.addAll(songsToAdd);
-        if (_concatenatingSource != null) {
+        if (_concatenatingSource != null && !_isRenderingRemotely) {
           for (final song in songsToAdd) {
             try {
               final source = await _buildAudioSourceForSong(song);
@@ -2552,6 +2318,9 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
                   'Error adding AutoDJ song to concatenating source: $e');
             }
           }
+        }
+        if (_upnpService.isConnected && _currentIndex + 1 < _queue.length) {
+          _queueNextSongForUpnp(_queue[_currentIndex + 1]).catchError((_) {});
         }
         notifyListeners();
         _saveQueueState();
@@ -2563,12 +2332,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> skipPrevious() async {
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      MuslyConnectService().sendCommand(ConnectCommandType.previous);
-      return;
-    }
-    */
     if (_jukeboxService.enabled) {
       await _jukeboxService.skipPrevious(_subsonicService);
       return;
@@ -2578,7 +2341,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
 
-    if (_concatenatingSource != null) {
+    if (_concatenatingSource != null && !_isRenderingRemotely) {
       if (_shuffleEnabled && _shuffleHistory.isNotEmpty) {
         final prevId = _shuffleHistory.removeLast();
         final prev = _queue.indexWhere((s) => s.id == prevId);
@@ -2615,6 +2378,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  @override
   Future<void> skipToIndex(int index) async {
     if (index >= 0 && index < _queue.length) {
       if (_concatenatingSource != null && !_isRenderingRemotely) {
@@ -2622,22 +2386,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         await playSong(_queue[index], playlist: _queue, startIndex: index);
       }
+      _checkAndRefillAutoQueue().catchError((_) {});
     }
   }
 
   void toggleShuffle({bool? forceValue}) {
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      _shuffleEnabled = forceValue ?? !_shuffleEnabled;
-      MuslyConnectService().sendCommand(
-        ConnectCommandType.toggleShuffle,
-        {'shuffle': _shuffleEnabled},
-      );
-      notifyListeners();
-      return;
-    }
-    */
-
     _shuffleEnabled = forceValue ?? !_shuffleEnabled;
     _shuffleHistory.clear();
     if (_shuffleEnabled && _queue.length > 1 && _currentSong != null) {
@@ -2664,8 +2417,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void setRepeatMode(RepeatMode mode) {
-    _repeatMode = mode;
+  void _applyRepeatModeToAudioPlayer() {
     switch (_repeatMode) {
       case RepeatMode.off:
         _audioPlayer.setLoopMode(LoopMode.off);
@@ -2677,15 +2429,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         _audioPlayer.setLoopMode(LoopMode.one);
         break;
     }
+  }
+
+  void setRepeatMode(RepeatMode mode) {
+    _repeatMode = mode;
+    _applyRepeatModeToAudioPlayer();
     _storageService.saveRepeatMode(_repeatMode.index);
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      MuslyConnectService().sendCommand(
-        ConnectCommandType.setRepeatMode,
-        {'repeatMode': _repeatMode.index},
-      );
-    }
-    */
+
     notifyListeners();
     _updateAllServices();
   }
@@ -2696,17 +2446,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       RepeatMode.all => RepeatMode.one,
       RepeatMode.one => RepeatMode.off,
     };
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      _repeatMode = nextMode;
-      MuslyConnectService().sendCommand(
-        ConnectCommandType.setRepeatMode,
-        {'repeatMode': nextMode.index},
-      );
-      notifyListeners();
-      return;
-    }
-    */
+
     setRepeatMode(nextMode);
   }
 
@@ -2770,7 +2510,13 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           debugPrint('Error removing from concatenating source: $e');
         }
       }
-      if (index < _currentIndex) {
+      if (_queue.isEmpty) {
+        _currentIndex = -1;
+        _currentSong = null;
+        _audioPlayer.stop();
+        _isPlaying = false;
+        _position = Duration.zero;
+      } else if (index < _currentIndex) {
         _currentIndex--;
       } else if (index == _currentIndex && _queue.isNotEmpty) {
         if (_currentIndex >= _queue.length) {
@@ -2787,6 +2533,29 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _saveQueueState();
       notifyListeners();
     }
+  }
+
+  bool _isGeneratingSimilarSongs = false;
+  bool get isGeneratingSimilarSongs => _isGeneratingSimilarSongs;
+
+  Future<int> generateSimilarSongs({Song? seedSong}) async {
+    if (_isGeneratingSimilarSongs) return 0;
+    final song = seedSong ?? _currentSong ?? (_queue.isNotEmpty ? _queue.first : null);
+    if (song == null) return 0;
+
+    _isGeneratingSimilarSongs = true;
+    notifyListeners();
+
+    final prevLength = _queue.length;
+    try {
+      await _fetchAndQueueRadioTracks(song, isRefill: true);
+    } catch (e) {
+      debugPrint('[Player] generateSimilarSongs failed: $e');
+    } finally {
+      _isGeneratingSimilarSongs = false;
+      notifyListeners();
+    }
+    return _queue.length - prevLength;
   }
 
   void clearQueue() {
@@ -2883,17 +2652,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _lastNonZeroVolume = clamped;
     }
     _volume = clamped;
-    await _storageService.saveVolume(_volume);
-    /*
-    if (MuslyConnectService().isControllingRemoteDevice) {
-      MuslyConnectService().sendCommand(ConnectCommandType.setVolume, {'volume': _volume});
+    final upnp = !_castService.isConnected && _upnpService.isConnected;
+    if (upnp) {
+      // Before any await: a key press straight after a tap has to step from
+      // the tapped value, and be sent after it, or it undoes the tap.
+      final percent = (_volume * 100).round();
+      _audioHandler.updateRemoteVolume(percent);
+      _requestUpnpVolume(percent);
     }
-    */
+    await _storageService.saveVolume(_volume);
+
     if (_castService.isConnected) {
       await _castService.setVolume(_volume);
-    } else if (_upnpService.isConnected) {
-      await _upnpService.setVolume((_volume * 100).round());
-    } else {
+    } else if (!_upnpService.isConnected) {
       await _applyReplayGain(_currentSong);
     }
     notifyListeners();
@@ -2908,37 +2679,62 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  bool _upnpVolumeWriteInProgress = false;
+  /// Hardware volume keys can fire faster than a SetVolume round trip, so
+  /// presses are coalesced rather than dropped while one is in flight.
+  late final LatestValueWriter _upnpVolumeWriter = LatestValueWriter(
+    // A value queued for one renderer must not land on the next one if the
+    // user switches mid-burst; nor should the old renderer's read-back.
+    write: (volume) async {
+      if (!_isUpnpVolumeTarget) {
+        debugPrint('UPnP: dropping volume $volume queued for a renderer that '
+            'is no longer connected');
+        return;
+      }
+      await _upnpService.setVolume(volume);
+    },
+    readBack: () async {
+      if (_isUpnpVolumeTarget) {
+        final actual = await _upnpService.refreshVolume();
+        if (_isUpnpVolumeTarget) return actual;
+      }
+      // Switched renderer mid-burst. The poll sync was held off while this
+      // ran, so resync to what connect() read from the new one, or the next
+      // key press would step from the old renderer's level.
+      return _upnpService.volume;
+    },
+    onSettled: (actual) {
+      if (_castService.isConnected || !_upnpService.isConnected) return;
+      if (actual != _upnpVolumeRequested) {
+        debugPrint('UPnP: renderer settled at volume $actual '
+            '(last asked for $_upnpVolumeRequested)');
+      }
+      _volume = actual / 100.0;
+      _audioHandler.updateRemoteVolume(actual);
+      notifyListeners();
+    },
+  );
 
   void _onRemoteVolumeChange(int volume) {
     if (_castService.isConnected) {
       _castService.setVolume(volume / 100.0);
     } else if (_upnpService.isConnected) {
-      if (_upnpVolumeWriteInProgress) return;
-      _applyUpnpVolume(volume);
+      _volume = (volume / 100.0).clamp(0.0, 1.0);
+      notifyListeners();
+      _requestUpnpVolume(volume);
     }
   }
 
-  Future<void> _applyUpnpVolume(int volume) async {
-    _upnpVolumeWriteInProgress = true;
-    _volume = (volume / 100.0).clamp(0.0, 1.0);
-    notifyListeners();
-    try {
-      await _upnpService.setVolume(volume);
-      final actual = await _upnpService.getVolume();
-      if (actual >= 0) {
-        _volume = actual / 100.0;
-        _audioHandler.updateRemoteVolume(actual);
-        notifyListeners();
-      }
-    } catch (e) {
-      debugPrint('UPnP setVolume error: $e');
-    } finally {
-      _upnpVolumeWriteInProgress = false;
-    }
-  }
+  String? _upnpVolumeTarget;
+  int? _upnpVolumeRequested;
 
-  // ── Gapless playback helpers ───────────────────────────────────────────
+  bool get _isUpnpVolumeTarget =>
+      _upnpService.connectedDevice?.location == _upnpVolumeTarget;
+
+  void _requestUpnpVolume(int volume) {
+    _upnpVolumeTarget = _upnpService.connectedDevice?.location;
+    _upnpVolumeRequested = volume;
+    _upnpVolumeWriter.request(volume);
+  }
 
   Future<AudioSource> _buildAudioSourceForSong(Song song) async {
     if (song.isLocal == true && song.path != null) {
@@ -2952,19 +2748,19 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       final ytSource = await _subsonicService.getYoutubeAudioSource(song);
       if (ytSource != null) return ytSource;
     }
-    // Apply transcoding settings if enabled
+
     final maxBitRate =
         _transcodingService.enabled ? _transcodingService.currentBitRate : null;
     final format =
         _transcodingService.enabled ? _transcodingService.format : null;
     final url = _subsonicService.getStreamUrl(song.id,
         maxBitRate: maxBitRate, format: format);
-    if (_transcodingService.enabled) {
+    if (_transcodingService.enabled && !_gaplessEnabled) {
       final cacheDir = await getTemporaryDirectory();
       final cacheFile = File(
         '${cacheDir.path}/musly_stream_${song.id.hashCode}.tmp',
       );
-      // ignore: experimental_member_use
+
       return LockCachingAudioSource(
         Uri.parse(url),
         cacheFile: cacheFile,
@@ -2991,17 +2787,21 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _prepareCurrentSong() async {
     if (_currentSong == null) return;
-    // When jukebox mode is active, the server handles playback.
+
     if (_jukeboxService.enabled) return;
+    // Loading a source reports position 0 to the position listener, which
+    // overwrites _position before the seek below could use it.
+    final resumeAt = _position;
     try {
       if (_subsonicService.isYoutube && _currentSong!.isLocal != true) {
         final ytSource =
             await _subsonicService.getYoutubeAudioSource(_currentSong!);
         if (ytSource != null) {
           await _audioPlayer.setAudioSource(ytSource);
-          if (_position.inMilliseconds > 0) {
-            await _audioPlayer.seek(_position);
+          if (resumeAt.inMilliseconds > 0) {
+            await _audioPlayer.seek(resumeAt);
           }
+          _localSourceStale = false;
           return;
         }
       }
@@ -3029,9 +2829,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
             final cacheFile = File(
               '${cacheDir.path}/musly_stream_${_currentSong!.id.hashCode}.tmp',
             );
-            // ignore: experimental_member_use
+
             await _audioPlayer.setAudioSource(
-              // ignore: experimental_member_use
               LockCachingAudioSource(
                 Uri.parse(playUrl),
                 cacheFile: cacheFile,
@@ -3048,10 +2847,11 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
           }
         }
       }
-      // Seek to the restored position after the source is loaded
-      if (_position.inMilliseconds > 0) {
-        await _audioPlayer.seek(_position);
+
+      if (resumeAt.inMilliseconds > 0) {
+        await _audioPlayer.seek(resumeAt);
       }
+      _localSourceStale = false;
     } catch (e) {
       debugPrint('Error preparing current song after restore: $e');
     }
@@ -3062,58 +2862,87 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (newIndex == _currentIndex) return;
 
     debugPrint(
-        '[Player] ⏭ Track changed by index: $newIndex "${_queue[newIndex].title}"');
+        '[Player] â­ Track changed by index: $newIndex "${_queue[newIndex].title}"');
 
-    // Sleep timer: end after current song
     if (_sleepTimerEndCurrentSong) {
       _doSleepTimerStop();
       return;
     }
 
-    // Track completion of the previous song
-    if (_currentSong != null) {
-      if (_currentSong!.isLocal != true) {
-        // fix #207: only scrobble if the Last.FM threshold was met
-        if (_canScrobble(_currentSong!)) {
-          _subsonicService
-              .scrobble(_currentSong!.id, submission: true)
-              .catchError(
-            (e) {
-              _offlineService.queueScrobble(_currentSong!.id, submission: true);
-            },
-          );
-        } else {
-          debugPrint(
-              '[Player] Skipped scrobble for "${_currentSong!.title}" '
-              '(not played long enough)');
-        }
-      }
-      if (_recommendationService != null) {
-        _recommendationService!.trackSongPlay(
-          _currentSong!,
-          durationPlayed: _duration.inSeconds,
-          completed: true,
-        );
-      }
-    }
+    retireCurrentTrack();
 
-    // AutoDJ: add songs near end of queue
     if (_autoDjService.shouldAddSongs(newIndex, _queue.length)) {
       await _addAutoDjSongs();
     }
 
+    await adoptTrackAt(newIndex);
+  }
+
+  /// Retire the outgoing track: submit its completion scrobble and record the
+  /// play against recommendations.
+  ///
+  /// Split out of [_onCurrentIndexChanged] so the UPnP renderer's own
+  /// auto-advance can run it too. That path used to skip this entirely, so a
+  /// DLNA session scrobbled only its very first track.
+  @visibleForTesting
+  void retireCurrentTrack() {
+    final outgoing = _currentSong;
+    if (outgoing == null) return;
+
+    if (outgoing.isLocal != true) {
+      if (_canScrobble(outgoing)) {
+        _subsonicService.scrobble(outgoing.id, submission: true).catchError(
+          (e) {
+            _offlineService.queueScrobble(outgoing.id, submission: true);
+          },
+        );
+      } else {
+        debugPrint('[Player] Skipped scrobble for "${outgoing.title}" '
+            '(not played long enough)');
+      }
+    }
+    if (_recommendationService != null) {
+      _recommendationService!.trackSongPlay(
+        outgoing,
+        durationPlayed: _duration.inSeconds,
+        completed: true,
+      );
+    }
+  }
+
+  /// Adopt [newIndex] as the current track and run every side effect a track
+  /// change owes, whichever transport drove it: artwork invalidation and
+  /// re-resolution, scrobble tracking, the "now playing" scrobble, ReplayGain,
+  /// and the service / media-session updates.
+  ///
+  /// Local playback reaches this through [_onCurrentIndexChanged]; the UPnP
+  /// renderer reaches it when it gaplessly auto-advances. Keeping one
+  /// implementation is the point — the UPnP path previously reimplemented the
+  /// transition and performed only the media-session update.
+  @visibleForTesting
+  Future<void> adoptTrackAt(int newIndex) async {
+    if (newIndex < 0 || newIndex >= _queue.length) return;
+
+    _isCrossfadingOut = false;
     _currentIndex = newIndex;
     _currentSong = _queue[_currentIndex];
     _lastPreloadedSongId = null;
     _position = Duration.zero;
+    if (_currentSong?.duration != null) {
+      _duration = Duration(seconds: _currentSong!.duration!);
+    } else {
+      _duration = Duration.zero;
+    }
     _resolvedArtworkUrl = null;
-    // fix #207: reset tracking so the new song's scrobble threshold starts fresh
+
+    if (_currentSong != null) {
+      await _applyReplayGain(_currentSong);
+    }
+
     _resetScrobbleTracking(_currentSong!);
     notifyListeners();
     _saveQueueState();
 
-    // fix #210: send "Now Playing" notification for the new track so the
-    // server's "Now Playing" status updates correctly (gapless auto-advance).
     if (_currentSong!.isLocal != true) {
       if (_offlineService.isOfflineMode) {
         _offlineService.queueScrobble(_currentSong!.id, submission: false);
@@ -3127,25 +2956,39 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     await _refreshArtworkUrl();
-    if (_currentSong != null) {
-      await _applyReplayGain(_currentSong);
-    }
 
     _updateAllServices();
     _updateAndroidAuto();
   }
 
-  Future<void> _applyReplayGain(Song? song) async {
-    await _replayGainService.initialize();
-
+  double getEffectiveVolumeForSong(Song? song) {
     final replayGainMultiplier = _replayGainService.calculateVolumeMultiplier(
       trackGain: song?.replayGainTrackGain,
       albumGain: song?.replayGainAlbumGain,
       trackPeak: song?.replayGainTrackPeak,
       albumPeak: song?.replayGainAlbumPeak,
     );
+    return (_volume * replayGainMultiplier).clamp(0.0, 1.0);
+  }
 
-    final effectiveVolume = _volume * replayGainMultiplier;
+  Future<void> _applyReplayGain(Song? song) async {
+    if (_isRenderingRemotely ||
+        _castService.isConnected ||
+        _upnpService.isConnected) {
+      return;
+    }
+
+    await _replayGainService.initialize();
+
+    // initialize() above is awaited, so two rapid transitions can reach this
+    // line out of order and leave an outgoing track's gain as the last write.
+    // The gain belongs to [song]; if something else is playing by now, the
+    // transition that overtook us has already applied its own.
+    if (song != null && _currentSong != null && _currentSong?.id != song.id) {
+      return;
+    }
+
+    final effectiveVolume = getEffectiveVolumeForSong(song ?? _currentSong);
     await _audioPlayer.setVolume(effectiveVolume);
   }
 
@@ -3160,9 +3003,15 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _isCrossfadingOut = false;
 
   void _checkCrossfade(Duration position) {
-    if (!_crossfadeService.isEnabled || _duration == Duration.zero || _isRenderingRemotely) return;
+    if (!_crossfadeService.isEnabled ||
+        _duration == Duration.zero ||
+        _isRenderingRemotely) {
+      return;
+    }
     final crossfadeSec = _crossfadeService.getCrossfadeSeconds();
-    if (crossfadeSec <= 0) return;
+    if (crossfadeSec <= 0) {
+      return;
+    }
     final threshold = _duration - Duration(seconds: crossfadeSec);
     if (position >= threshold && !_isCrossfadingOut && _isPlaying && hasNext) {
       _startCrossfadeAttenuation(crossfadeSec);
@@ -3180,6 +3029,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     Timer.periodic(Duration(milliseconds: stepDurationMs), (timer) {
       if (!_isCrossfadingOut || !_isPlaying || step >= steps) {
         timer.cancel();
+        _isCrossfadingOut = false;
         return;
       }
       step++;
@@ -3202,6 +3052,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         await _subsonicService.unstar(id: newSong.id);
       } else {
         await _subsonicService.star(id: newSong.id);
+        await _offlineService.autoDownloadIfEnabled(
+            newSong, _subsonicService, _libraryProvider);
       }
       _libraryProvider?.loadStarred();
     } catch (e) {
@@ -3218,6 +3070,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         await _subsonicService.unstar(id: song.id);
       } else {
         await _subsonicService.star(id: song.id);
+        await _offlineService.autoDownloadIfEnabled(
+            song, _subsonicService, _libraryProvider);
       }
       _libraryProvider?.loadStarred();
 
@@ -3247,7 +3101,6 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> reactivateAudioSession() async {
-
     if (_currentSong != null) {
       _updateAllServices();
     }
@@ -3257,11 +3110,8 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
         final session = await AudioSession.instance;
         await session.setActive(true);
 
-        // Wait a bit for the audio session to stabilize
         await Future.delayed(const Duration(milliseconds: 100));
 
-        // If there's a current song and audio is not playing, resume it
-        // This handles the case where iOS pauses audio when dismissing the player
         if (_currentSong != null && !_audioPlayer.playing) {
           debugPrint(
               '[Player] iOS: Resuming playback after audio session reactivation (song: ${_currentSong!.title})');
@@ -3282,23 +3132,22 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _sleepTimer?.cancel();
     _sleepTimerFadeTimer?.cancel();
     _sleepTimerFadePeriodicTimer?.cancel();
-    // Save queue state immediately before cancelling the debounce timer
+
     _saveQueueStateImmediate();
     _persistDebounceTimer?.cancel();
     _jukeboxPollTimer?.cancel();
     _jukeboxService.removeListener(_onJukeboxEnabledChanged);
-    // _muslyConnectPositionTimer?.cancel();
-    // MuslyConnectService().removeListener(_onMuslyConnectStateChanged);
+
     _windowsPositionTimer?.cancel();
     _castService.removeListener(_onCastStateChanged);
     _upnpService.removeListener(_onUpnpStateChanged);
     if (_upnpService.onRendererLost == _onUpnpRendererLost) {
       _upnpService.onRendererLost = null;
     }
-    // Stop playback before disposing audio handler to prevent NPE on Android
-    _audioPlayer.stop().catchError((_) {});
 
-    // Dispose audio handler with error handling
+    _audioPlayer.stop().catchError((_) {});
+    _audioPlayer.dispose().catchError((_) {});
+
     _audioHandler.customAction('dispose').catchError((e) {
       debugPrint('Error disposing audio handler: $e');
     });
@@ -3315,7 +3164,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     _durationSub?.cancel();
     _currentIndexSub?.cancel();
     _positionController.close();
-    // Remove app lifecycle observer
+
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -3425,23 +3274,89 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   String get discordRpcStateStyle => _discordRpcStateStyle;
 
+  bool _castWasConnected = false;
+  bool _castWasPlaying = false;
+
   void _onCastStateChanged() {
-    notifyListeners();
-    if (_castService.isConnected) {
-      _audioPlayer.pause();
+    final connected = _castService.isConnected;
+
+    if (connected && !_castWasConnected) {
+      _castWasConnected = true;
+      _castWasPlaying = false;
+      if (_audioPlayer.playing) _audioPlayer.pause();
+      final vol = _castService.mediaState.volume;
+      if (vol >= 0) {
+        _volume = vol.clamp(0.0, 1.0);
+      }
       _audioHandler.setRemotePlayback(
         isRemote: true,
-        volume: (_castService.mediaState.volume * 100).round().clamp(0, 100),
+        volume: (_volume * 100).round().clamp(0, 100),
       );
       if (_currentSong != null) {
         final song = _currentSong!;
+        final currentPos = _position;
         _currentSong = null;
-        playSong(song);
+        playSong(song, initialPosition: currentPos);
       }
-    } else {
-      _isRenderingRemotely = false;
-      _audioHandler.setRemotePlayback(isRemote: false);
+      return;
+    }
+
+    if (!connected && _castWasConnected) {
+      _castWasConnected = false;
+      _castWasPlaying = false;
       _isPlaying = false;
+      _audioHandler.setRemotePlayback(isRemote: false);
+      notifyListeners();
+      _updateAndroidAuto();
+      return;
+    }
+
+    if (!connected) return;
+
+    final pos = _castService.mediaState.position;
+    final dur = _castService.mediaState.duration;
+    final playing = _castService.mediaState.isPlaying;
+    final isIdleFinished =
+        _castService.mediaState.playerState == CastMediaPlayerState.idle &&
+            _castService.mediaState.idleReason ==
+                GoogleCastMediaIdleReason.finished;
+
+    if (_castWasPlaying && isIdleFinished) {
+      debugPrint(
+        'Cast: Track ended naturally (pos=${pos.inSeconds}s, dur=${dur.inSeconds}s) â€” advancing',
+      );
+      _castWasPlaying = false;
+      _onSongComplete()
+          .catchError((e) => debugPrint('[Player] _onSongComplete error: $e'));
+      return;
+    }
+
+    _castWasPlaying = playing;
+
+    bool changed = false;
+
+    if ((_position - pos).abs() > const Duration(milliseconds: 500)) {
+      _position = pos;
+      changed = true;
+    }
+    if (dur != Duration.zero && dur != _duration) {
+      _duration = dur;
+      changed = true;
+    }
+    if (playing != _isPlaying) {
+      _isPlaying = playing;
+      changed = true;
+    }
+
+    final vol = _castService.mediaState.volume;
+    if ((_volume - vol).abs() > 0.005) {
+      _volume = vol.clamp(0.0, 1.0);
+      changed = true;
+      _audioHandler.updateRemoteVolume((_volume * 100).round().clamp(0, 100));
+    }
+
+    if (changed) {
+      _positionController.add(_position);
       notifyListeners();
       _updateAndroidAuto();
     }
@@ -3449,9 +3364,52 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _upnpWasConnected = false;
   bool _upnpWasPlaying = false;
-  // True when an A2DP audio-output device (car, speaker) is connected.
-  // Control-only devices (Garmin watch, etc.) don't set this flag.
+
+  /// Set while the local player still holds whatever it had before a renderer
+  /// took over; it does not follow the queue while remote. A local play()
+  /// reloads the current song at [_position] instead of resuming that.
+  bool _localSourceStale = false;
+
+  @visibleForTesting
+  bool get localSourceStale => _localSourceStale;
+
+  /// Canonical URIs of the track the renderer is playing and the one pre-queued
+  /// via SetNextAVTransportURI. Canonical because renderers echo URIs back with
+  /// different escaping than we sent â€” see [UpnpService.canonicalUri].
+  /// Identifies the most recent remote switch so slower in-flight ones can
+  /// detect they were overtaken.
+  int _remoteSwitchGeneration = 0;
+
+  String? _currentUpnpTrackUrl;
+  String? _nextUpnpTrackUrl;
+
   final bool _isA2dpAudioActive = false;
+
+  Future<void> _queueNextSongForUpnp(Song nextSong) async {
+    if (!_upnpService.isConnected) return;
+    try {
+      final nextUrl = nextSong.isLocal == true && nextSong.path != null
+          ? Uri.file(nextSong.path!).toString()
+          : await _subsonicService.resolveStreamUrlAsync(nextSong);
+      final mimeType = nextSong.contentType ??
+          UpnpService.mimeTypeFromSuffix(nextSong.suffix);
+      await _upnpService.setNextUri(
+        url: nextUrl,
+        title: nextSong.title,
+        artist: nextSong.artist ?? 'Unknown Artist',
+        album: nextSong.album,
+        albumArtUrl: nextSong.coverArt != null
+            ? _subsonicService.getCoverArtUrl(nextSong.coverArt, size: 800)
+            : null,
+        durationSecs: nextSong.duration,
+        contentType: mimeType,
+      );
+      // Lets the poll recognise a genuine gapless auto-advance.
+      _nextUpnpTrackUrl = UpnpService.canonicalUri(nextUrl);
+    } catch (e) {
+      debugPrint('UPnP: Failed to set next URI: $e');
+    }
+  }
 
   void _onUpnpStateChanged() {
     final connected = _upnpService.isConnected;
@@ -3460,6 +3418,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       _upnpWasConnected = true;
       _upnpWasPlaying = false;
       if (_audioPlayer.playing) _audioPlayer.pause();
+      _localSourceStale = true;
       final vol = _upnpService.volume;
 
       if (vol >= 0) _volume = vol / 100.0;
@@ -3478,9 +3437,10 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (!connected && _upnpWasConnected) {
       _upnpWasConnected = false;
       _upnpWasPlaying = false;
-      _isRenderingRemotely = false;
+      _currentUpnpTrackUrl = null;
+      _nextUpnpTrackUrl = null;
       _isPlaying = false;
-      // Preserve _position and _duration so the UI shows where we were.
+
       _audioHandler.setRemotePlayback(isRemote: false);
       notifyListeners();
       _updateAndroidAuto();
@@ -3489,23 +3449,77 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     if (!connected) return;
 
+    // With the poll suspended, the transport state held by UpnpService is from
+    // before the pause, or the optimistic value from a Play; neither is a
+    // reading. Taking it as one stopped an idle resume half way. Only the
+    // volume (from SetVolume replies) is current.
+    if (_upnpService.pollingSuspended) {
+      if (_syncRendererVolume()) notifyListeners();
+      return;
+    }
+
     final pos = _upnpService.rendererPosition;
     final dur = _upnpService.rendererDuration;
     final playing = _upnpService.isRendererPlaying;
     final rendererState = _upnpService.rendererState;
 
-    if (_upnpWasPlaying && rendererState == 'STOPPED') {
-      // _upnpWasPlaying is reset to false in playSong() and stop() before
-      // any Stop command is sent, so this only fires for a *natural* track
-      // end.  We don't check duration > 0 here because many renderers
-      // (including moode/upmpdcli) return 0:00:00 from GetPositionInfo once
-      // the transport is stopped, which would cause the check to silently fail.
+    final isStoppedOrNoMedia =
+        rendererState == 'STOPPED' || rendererState == 'NO_MEDIA_PRESENT';
+    if (_upnpWasPlaying && isStoppedOrNoMedia) {
       debugPrint(
-          'UPnP: Track ended (pos=${pos.inSeconds}s, dur=${dur.inSeconds}s) — advancing');
+          'UPnP: Track ended/stopped on renderer (pos=${pos.inSeconds}s, dur=${dur.inSeconds}s, state=$rendererState) â€” advancing');
       _upnpWasPlaying = false;
       _onSongComplete()
           .catchError((e) => debugPrint('[Player] _onSongComplete error: $e'));
       return;
+    }
+
+    // Follow a gapless auto-advance on the renderer.
+    //
+    // This used to compare a decoded URI against an undecoded one â€” never equal
+    // â€” and respond to any difference with a blind `_currentIndex++`, which
+    // walked the UI up the queue a track per second while the speaker stayed
+    // put. Now only the transition we actually queued via
+    // SetNextAVTransportURI is accepted; anything else is left alone.
+    final rendererUri = _upnpService.currentTrackUri;
+    if (rendererUri != null && rendererUri.isNotEmpty) {
+      final canonical = UpnpService.canonicalUri(rendererUri);
+      final isNext = _nextUpnpTrackUrl != null &&
+          canonical == _nextUpnpTrackUrl &&
+          _currentIndex + 1 < _queue.length;
+
+      if (isNext) {
+        debugPrint('UPnP: renderer auto-advanced to queued next track '
+            'â€” following to index ${_currentIndex + 1}');
+        final nextIndex = _currentIndex + 1;
+        _upnpWasPlaying = playing;
+        // Renderer-side bookkeeping stays here; everything the transition owes
+        // (scrobbles, artwork, ReplayGain, services) is shared with local
+        // playback via retireCurrentTrack/adoptTrackAt so the two cannot drift.
+        _currentUpnpTrackUrl = canonical;
+        _nextUpnpTrackUrl = null;
+        retireCurrentTrack();
+        // adoptTrackAt assigns the new index and song synchronously, then
+        // awaits artwork and ReplayGain — which can take seconds on a cold
+        // cache. Pre-queueing the *following* track must not wait behind that:
+        // gapless playback depends on the renderer receiving
+        // SetNextAVTransportURI well before the current track ends. Queue it
+        // here, off the synchronous prefix, and let the rest settle after.
+        adoptTrackAt(nextIndex).catchError((e) {
+          debugPrint('[Player] UPnP adoptTrackAt error: $e');
+        });
+        if (nextIndex + 1 < _queue.length) {
+          _queueNextSongForUpnp(_queue[nextIndex + 1]).catchError((_) {});
+        }
+        _checkAndRefillAutoQueue().catchError((_) {});
+        return;
+      }
+
+      if (_currentUpnpTrackUrl != null && canonical != _currentUpnpTrackUrl) {
+        // Another controller, or a switch of ours still in flight. Never guess.
+        debugPrint('UPnP: renderer on an unrecognised track â€” leaving queue '
+            'position alone (was index $_currentIndex)');
+      }
     }
 
     _upnpWasPlaying = playing;
@@ -3525,15 +3539,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       changed = true;
     }
 
-    final vol = _upnpService.volume;
-    if (vol >= 0 && !_upnpVolumeWriteInProgress) {
-      final normalized = vol / 100.0;
-      if ((_volume - normalized).abs() > 0.005) {
-        _volume = normalized;
-        changed = true;
-        _audioHandler.updateRemoteVolume(vol);
-      }
-    }
+    if (_syncRendererVolume()) changed = true;
 
     if (changed) {
       _positionController.add(_position);
@@ -3542,17 +3548,25 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Called by [UpnpService] after 30 consecutive poll failures (~30 s).
-  /// [_onUpnpStateChanged] has already switched us off remote playback and
-  /// preserved [_position]. Load the song into the local player at the last
-  /// known position, paused, so the user can resume wherever they want.
-  /// Android routes audio to a connected A2DP device automatically.
+  /// Takes up the renderer's volume unless a write of ours is in flight.
+  /// True if it changed.
+  bool _syncRendererVolume() {
+    final vol = _upnpService.volume;
+    if (vol < 0 || _upnpVolumeWriter.busy) return false;
+    final normalized = vol / 100.0;
+    if ((_volume - normalized).abs() <= 0.005) return false;
+    debugPrint('UPnP: player volume synced to renderer volume $vol');
+    _volume = normalized;
+    _audioHandler.updateRemoteVolume(vol);
+    return true;
+  }
+
   Future<void> _onUpnpRendererLost() async {
     final lastPosition = _position;
     final lastSong = _currentSong;
 
     debugPrint(
-      'UPnP: renderer lost — A2DP audio active: $_isA2dpAudioActive, '
+      'UPnP: renderer lost â€” A2DP audio active: $_isA2dpAudioActive, '
       'last position: ${lastPosition.inSeconds}s, song: "${lastSong?.title}"',
     );
 
@@ -3569,7 +3583,7 @@ class PlayerProvider extends ChangeNotifier with WidgetsBindingObserver {
       await _audioPlayer.setUrl(playUrl);
       _position = lastPosition;
       await _audioPlayer.seek(lastPosition);
-      // Leave paused — let the user consciously resume on their new output.
+      _localSourceStale = false;
     } catch (e) {
       debugPrint('UPnP fallback: failed to reload local player: $e');
     } finally {

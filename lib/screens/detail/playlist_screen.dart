@@ -5,6 +5,7 @@ import 'package:musly/models/models.dart';
 import 'package:musly/providers/providers.dart';
 import 'package:musly/services/subsonic_service.dart';
 import 'package:musly/services/offline_service.dart';
+import 'package:musly/services/tv_detection_service.dart';
 import 'package:musly/services/favorite_playlists_service.dart';
 import 'package:musly/services/playlist_cover_service.dart';
 import 'package:musly/theme/app_theme.dart';
@@ -41,6 +42,16 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   @override
   void initState() {
     super.initState();
+    final lib = Provider.of<LibraryProvider>(context, listen: false);
+    final existingIndex =
+        lib.playlists.indexWhere((p) => p.id == widget.playlistId);
+    if (existingIndex != -1) {
+      final existing = lib.playlists[existingIndex];
+      _playlist = existing;
+      if (existing.songs != null && existing.songs!.isNotEmpty) {
+        _isLoading = false;
+      }
+    }
     _loadPlaylist();
     OfflineService().downloadedPlaylistIds.addListener(_updateDownloadState);
     OfflineService().queuedPlaylistIds.addListener(_updateDownloadState);
@@ -56,7 +67,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   void _updateDownloadState() {
     if (!mounted) return;
     final offline = OfflineService();
-    final allDown = offline.downloadedPlaylistIds.value.contains(widget.playlistId);
+    final allDown =
+        offline.downloadedPlaylistIds.value.contains(widget.playlistId);
     final queued = offline.queuedPlaylistIds.value.contains(widget.playlistId);
     if (allDown != _allDownloaded || queued != _isQueued) {
       setState(() {
@@ -86,6 +98,13 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
         _updateDownloadState();
       }
       if (playlist.songs != null && playlist.songs!.isNotEmpty) {
+        // Tracks added to a playlist after it was downloaded would otherwise
+        // never download. Opening it is when the current track list is known.
+        _topUpDownload(playlist.songs!, subsonicService, libraryProvider);
+      }
+      if ((playlist.coverArt == null || playlist.coverArt!.isEmpty) &&
+          playlist.songs != null &&
+          playlist.songs!.isNotEmpty) {
         PlaylistCoverService().checkAndGenerateCover(
           playlistId: widget.playlistId,
           songs: playlist.songs!,
@@ -118,8 +137,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       listen: false,
     );
     try {
-      final updatedSongs = List<Song>.from(_playlist!.songs!)
-        ..removeAt(index);
+      final updatedSongs = List<Song>.from(_playlist!.songs!)..removeAt(index);
       await subsonicService.updatePlaylist(
         playlistId: widget.playlistId,
         songIndexesToRemove: [index],
@@ -130,11 +148,14 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
           songs: updatedSongs,
         );
       });
-      PlaylistCoverService().checkAndGenerateCover(
-        playlistId: widget.playlistId,
-        songs: updatedSongs,
-        subsonicService: subsonicService,
-      );
+      if ((_playlist?.coverArt == null || _playlist!.coverArt!.isEmpty) &&
+          updatedSongs.isNotEmpty) {
+        PlaylistCoverService().checkAndGenerateCover(
+          playlistId: widget.playlistId,
+          songs: updatedSongs,
+          subsonicService: subsonicService,
+        );
+      }
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -192,11 +213,14 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       _playlist = _playlist!.copyWith(songs: updatedSongs);
     });
 
-    PlaylistCoverService().checkAndGenerateCover(
-      playlistId: widget.playlistId,
-      songs: updatedSongs,
-      subsonicService: subsonicService,
-    );
+    if ((_playlist?.coverArt == null || _playlist!.coverArt!.isEmpty) &&
+        updatedSongs.isNotEmpty) {
+      PlaylistCoverService().checkAndGenerateCover(
+        playlistId: widget.playlistId,
+        songs: updatedSongs,
+        subsonicService: subsonicService,
+      );
+    }
 
     try {
       await subsonicService.updatePlaylist(
@@ -335,13 +359,46 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     }
   }
 
+  Future<void> _deletePlaylist() async {
+    final playlist = _playlist ??
+        Playlist(
+          id: widget.playlistId,
+          name: widget.playlistName ?? '',
+        );
+    final deleted =
+        await PlaylistOptionsModal.confirmAndDelete(context, playlist);
+    if (deleted && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  // Takes the providers rather than reading them from context: it runs after
+  // the playlist fetch, when the user may already have closed the screen.
+  Future<void> _topUpDownload(List<Song> songs,
+      SubsonicService subsonicService, LibraryProvider libraryProvider) async {
+    try {
+      final queued = await OfflineService()
+          .topUpDownloadedPlaylist(widget.playlistId, songs, subsonicService);
+      if (queued) await libraryProvider.cacheSongsLocally(songs);
+    } catch (e) {
+      debugPrint('Error topping up playlist download: $e');
+    }
+  }
+
   Future<void> _downloadPlaylist() async {
     final songs = _playlist?.songs;
     if (songs == null || songs.isEmpty) return;
     final offlineService = OfflineService();
-    final subsonicService = Provider.of<SubsonicService>(context, listen: false);
+    final subsonicService =
+        Provider.of<SubsonicService>(context, listen: false);
+    final libraryProvider =
+        Provider.of<LibraryProvider>(context, listen: false);
+    libraryProvider.cacheSongsLocally(songs);
     await offlineService.initialize();
-    offlineService.queuePlaylistDownload(widget.playlistId, songs, subsonicService);
+    offlineService.queuePlaylistDownload(
+        widget.playlistId, songs, subsonicService);
+    offlineService.rememberPlaylistTracks(widget.playlistId, songs).catchError(
+        (e) => debugPrint('Error storing playlist tracks: $e'));
     if (mounted) {
       final l10n = AppLocalizations.of(context)!;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -365,9 +422,12 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.removeDownloadsTitle),
-        content: Text(l10n.removePlaylistDownloadsConfirm(songs.length, _playlist!.name)),
+        content: Text(
+            l10n.removePlaylistDownloadsConfirm(songs.length, _playlist!.name)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.cancel)),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(l10n.remove, style: const TextStyle(color: Colors.red)),
@@ -426,7 +486,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     if (_playlist == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: Center(child: Text(AppLocalizations.of(context)!.playlistNotFound)),
+        body:
+            Center(child: Text(AppLocalizations.of(context)!.playlistNotFound)),
       );
     }
 
@@ -458,7 +519,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                   ValueListenableBuilder<Set<String>>(
                     valueListenable: OfflineService().downloadedPlaylistIds,
                     builder: (context, downloaded, _) {
-                      final allDownloaded = downloaded.contains(widget.playlistId);
+                      final allDownloaded =
+                          downloaded.contains(widget.playlistId);
                       return Stack(
                         children: [
                           PlaylistArtwork(
@@ -531,7 +593,6 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 padding: const EdgeInsets.only(bottom: 150),
                 itemCount: _playlist!.songs!.length,
                 buildDefaultDragHandles: false,
-                // ignore: deprecated_member_use
                 onReorder: _onSongReorderedItem,
                 itemBuilder: (context, index) {
                   final song = _playlist!.songs![index];
@@ -597,11 +658,15 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                   final maxHeight = isSmall ? 280.0 : 360.0;
                   final currentHeight = constraints.maxHeight;
                   final delta = (maxHeight - minHeight).clamp(1.0, 999.0);
-                  final progress = ((currentHeight - minHeight) / delta).clamp(0.0, 1.0);
+                  final progress =
+                      ((currentHeight - minHeight) / delta).clamp(0.0, 1.0);
 
                   final maxArtSize = isSmall ? 190.0 : 240.0;
-                  final availableHeight = (currentHeight - topPadding - (isSmall ? 16.0 : 24.0)).clamp(0.0, maxHeight);
-                  final artDimension = (maxArtSize * progress).clamp(0.0, availableHeight);
+                  final availableHeight =
+                      (currentHeight - topPadding - (isSmall ? 16.0 : 24.0))
+                          .clamp(0.0, maxHeight);
+                  final artDimension =
+                      (maxArtSize * progress).clamp(0.0, availableHeight);
                   final opacity = (progress * 1.3 - 0.1).clamp(0.0, 1.0);
 
                   if (artDimension <= 10.0 || opacity <= 0.0) {
@@ -664,7 +729,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
               ] else ...[
                 IconButton(
                   tooltip: AppLocalizations.of(context)!.searchInPlaylist,
-                  icon: Icon(_showSearch ? CupertinoIcons.search_circle_fill : CupertinoIcons.search),
+                  icon: Icon(_showSearch
+                      ? CupertinoIcons.search_circle_fill
+                      : CupertinoIcons.search),
                   onPressed: () {
                     setState(() {
                       _showSearch = !_showSearch;
@@ -678,13 +745,18 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                   onSelected: (value) {
                     if (value == 'queue_all') {
                       final songs = _playlist?.songs ?? [];
-                      final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
+                      final playerProvider =
+                          Provider.of<PlayerProvider>(context, listen: false);
                       for (final s in songs) {
                         playerProvider.addToQueue(s);
                       }
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(AppLocalizations.of(context)!.songsAddedToQueue(songs.length))),
+                        SnackBar(
+                            content: Text(AppLocalizations.of(context)!
+                                .songsAddedToQueue(songs.length))),
                       );
+                    } else if (value == 'delete_playlist') {
+                      _deletePlaylist();
                     }
                   },
                   itemBuilder: (context) => [
@@ -695,6 +767,20 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                           const Icon(CupertinoIcons.text_badge_plus, size: 18),
                           const SizedBox(width: 12),
                           Text(AppLocalizations.of(context)!.addAllToQueue),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete_playlist',
+                      child: Row(
+                        children: [
+                          const Icon(CupertinoIcons.trash,
+                              size: 18, color: Colors.red),
+                          const SizedBox(width: 12),
+                          Text(
+                            AppLocalizations.of(context)!.deletePlaylist,
+                            style: const TextStyle(color: Colors.red),
+                          ),
                         ],
                       ),
                     ),
@@ -763,6 +849,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                         child: _PlayButton(
                           icon: CupertinoIcons.play_fill,
                           label: AppLocalizations.of(context)!.play,
+                          autofocus: Provider.of<TvDetectionService>(context, listen: false).isTvMode,
                           onTap: () => _playAll(),
                         ),
                       ),
@@ -780,7 +867,8 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                     const SizedBox(height: 16),
                     CupertinoSearchTextField(
                       placeholder: AppLocalizations.of(context)!.filterSongs,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black),
+                      style: TextStyle(
+                          color: isDark ? Colors.white : Colors.black),
                       onChanged: (val) {
                         setState(() {
                           _searchQuery = val.trim().toLowerCase();
@@ -818,7 +906,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                     key: ValueKey('sel_${song.id}_$index'),
                     value: isSelected,
                     onChanged: (_) => _toggleSelection(index),
-                    activeColor: AppTheme.brandRed,
+                    activeColor: Theme.of(context).colorScheme.primary,
                     controlAffinity: ListTileControlAffinity.leading,
                     contentPadding: const EdgeInsets.only(
                       left: 4,
@@ -854,7 +942,12 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 final allSongs = _playlist!.songs!;
                 final displaySongs = _searchQuery.isEmpty
                     ? allSongs
-                    : allSongs.where((s) => s.title.toLowerCase().contains(_searchQuery) || (s.artist?.toLowerCase().contains(_searchQuery) ?? false)).toList();
+                    : allSongs
+                        .where((s) =>
+                            s.title.toLowerCase().contains(_searchQuery) ||
+                            (s.artist?.toLowerCase().contains(_searchQuery) ??
+                                false))
+                        .toList();
 
                 return SliverFixedExtentList(
                   itemExtent: 68.0,
@@ -866,6 +959,12 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                         playlist: displaySongs,
                         index: index,
                         showArtist: true,
+                        onRemoveFromPlaylist: () {
+                          final originalIndex = _playlist!.songs!.indexOf(song);
+                          if (originalIndex != -1) {
+                            _removeSongFromPlaylist(originalIndex);
+                          }
+                        },
                       );
                       return Dismissible(
                         key: ValueKey('${song.id}_$index'),
@@ -904,11 +1003,13 @@ class _PlayButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool autofocus;
 
   const _PlayButton({
     required this.icon,
     required this.label,
     required this.onTap,
+    this.autofocus = false,
   });
 
   @override
@@ -920,6 +1021,7 @@ class _PlayButton extends StatelessWidget {
       color: accent.withValues(alpha: isDark ? 0.15 : 0.1),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
+        autofocus: autofocus,
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: Padding(

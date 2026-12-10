@@ -13,9 +13,12 @@ import 'package:musly/theme/app_theme.dart';
 import 'package:musly/l10n/app_localizations.dart';
 import 'package:musly/services/subsonic_service.dart';
 import 'package:musly/widgets/settings/settings_section_card.dart';
+import 'package:musly/widgets/settings/settings_list_tile.dart';
+import 'package:musly/widgets/settings/settings_switch_tile.dart';
 import 'package:musly/widgets/settings/settings_icon_badge.dart';
 import 'package:musly/utils/context_extensions.dart';
 import 'package:musly/services/storage_service.dart';
+import 'package:musly/widgets/common/album_artwork.dart';
 import 'package:window_manager/window_manager.dart';
 
 class SettingsDisplayTab extends StatefulWidget {
@@ -34,10 +37,19 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
   bool _showMiniPlayerShuffle = false;
   bool _showLiveLyricUnderArtwork = false;
   bool _liveSearch = true;
+  bool _showFavoritePlaylistsOnHome = false;
   bool _lyricsBlurUnfocused = false;
   String _lyricsAlignment = 'left';
   bool _lyricsGlowEffect = true;
+  bool _lyricsKeepScreenOn = true;
+  bool _lyricsTranslationEnabled = false;
+  String _lyricsTranslationLanguage = 'en';
   bool _hideWindowTitlebar = false;
+  String _artworkResolution = 'normal';
+  String _layoutMode = 'auto';
+  bool _visualizerEnabled = false;
+  String _visualizerStyle = 'bars';
+  String _visualizerColorMode = 'artwork';
 
   ThemeMode _themeMode = ThemeMode.system;
   AccentColor _accentColor = AccentColor.red;
@@ -66,11 +78,24 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
       _showMiniPlayerHeart = _playerUiSettings.getShowMiniPlayerHeart();
       _showMiniPlayerRepeat = _playerUiSettings.getShowMiniPlayerRepeat();
       _showMiniPlayerShuffle = _playerUiSettings.getShowMiniPlayerShuffle();
-      _showLiveLyricUnderArtwork = _playerUiSettings.getShowLiveLyricUnderArtwork();
+      _showLiveLyricUnderArtwork =
+          _playerUiSettings.getShowLiveLyricUnderArtwork();
       _liveSearch = _playerUiSettings.getLiveSearch();
+      _showFavoritePlaylistsOnHome =
+          _playerUiSettings.getShowFavoritePlaylistsOnHome();
       _lyricsBlurUnfocused = _playerUiSettings.getLyricsBlurUnfocused();
       _lyricsAlignment = _playerUiSettings.getLyricsAlignment();
       _lyricsGlowEffect = _playerUiSettings.getLyricsGlowEffect();
+      _lyricsKeepScreenOn = _playerUiSettings.getLyricsKeepScreenOn();
+      _lyricsTranslationEnabled =
+          _playerUiSettings.getLyricsTranslationEnabled();
+      _lyricsTranslationLanguage =
+          _playerUiSettings.getLyricsTranslationLanguage();
+      _artworkResolution = _playerUiSettings.getArtworkResolution();
+      _layoutMode = _playerUiSettings.getLayoutMode();
+      _visualizerEnabled = _playerUiSettings.getVisualizerEnabled();
+      _visualizerStyle = _playerUiSettings.getVisualizerStyle();
+      _visualizerColorMode = _playerUiSettings.getVisualizerColorMode();
       _themeMode = themeService.themeMode;
       _accentColor = themeService.accentColor;
       _liquidGlass = themeService.liquidGlass;
@@ -132,7 +157,24 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
             ],
           ],
         ),
-
+        if (_isDesktop) ...[
+          const SizedBox(height: 24),
+          _buildSpotverlaySection(),
+        ],
+        const SizedBox(height: 24),
+        SettingsSectionCard(
+          title: 'LAYOUT',
+          children: [
+            _buildLayoutModeSelector(),
+          ],
+        ),
+        const SizedBox(height: 24),
+        SettingsSectionCard(
+          title: AppLocalizations.of(context)!.homeSection.toUpperCase(),
+          children: [
+            _buildFavoritePlaylistsOnHomeToggle(),
+          ],
+        ),
         const SizedBox(height: 24),
         SettingsSectionCard(
           title: AppLocalizations.of(context)!.liveSearchSection.toUpperCase(),
@@ -142,20 +184,40 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
         ),
         const SizedBox(height: 24),
         SettingsSectionCard(
-          title: AppLocalizations.of(context)!.lyricsDisplaySection.toUpperCase(),
+          title: 'ARTWORK',
+          children: [
+            _buildArtworkResolutionSelector(),
+          ],
+        ),
+        const SizedBox(height: 24),
+        SettingsSectionCard(
+          title:
+              AppLocalizations.of(context)!.lyricsDisplaySection.toUpperCase(),
           children: [
             _buildLyricsBlurToggle(),
             const SettingsDivider(),
             _buildLyricsAlignmentSelector(),
             const SettingsDivider(),
             _buildLyricsGlowToggle(),
+            const SettingsDivider(),
+            _buildLyricsKeepScreenOnToggle(),
+            const SettingsDivider(),
+            _buildLyricsTranslationToggle(),
+            if (_lyricsTranslationEnabled) ...[
+              const SettingsDivider(),
+              _buildLyricsTranslationLanguageSelector(),
+            ],
           ],
         ),
+        const SizedBox(height: 24),
+        _buildVisualizerSection(),
         const SizedBox(height: 24),
         SettingsSectionCard(
           title: AppLocalizations.of(
             context,
-          )!.smartRecommendations.toUpperCase(),
+          )!
+              .smartRecommendations
+              .toUpperCase(),
           children: [
             _buildRecommendationsToggle(),
             const SettingsDivider(),
@@ -178,7 +240,6 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          
           _buildEditorRow(
             icon: CupertinoIcons.moon_stars_fill,
             iconColor: const Color(0xFF5856D6),
@@ -192,9 +253,7 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
               },
             ),
           ),
-
           const SizedBox(height: 20),
-
           _buildEditorRow(
             icon: Icons.palette_rounded,
             iconColor: const Color(0xFFFF9500),
@@ -207,7 +266,6 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
               },
             ),
           ),
-
           if (!_isDesktop) ...[
             const SizedBox(height: 20),
             _buildEditorRow(
@@ -250,222 +308,115 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
   }
 
   Widget _buildVolumeSliderToggle() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF007AFF), Color(0xFF5AC8FA)],
-        icon: CupertinoIcons.speaker_2,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.showVolumeSlider,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.showVolumeSliderSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _showVolumeSlider,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFF007AFF), Color(0xFF5AC8FA)],
+      icon: CupertinoIcons.speaker_2,
+      title: AppLocalizations.of(context)!.showVolumeSlider,
+      subtitle: AppLocalizations.of(context)!.showVolumeSliderSubtitle,
+      value: _showVolumeSlider,
+      onChanged: (value) async {
           setState(() => _showVolumeSlider = value);
           await _playerUiSettings.setShowVolumeSlider(value);
         },
-      ),
     );
   }
 
   Widget _buildStarRatingsToggle() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFFFFD700), Color(0xFFFFA500)],
-        icon: CupertinoIcons.star_fill,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.showStarRatings,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.showStarRatingsSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _showStarRatings,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFFFD700), Color(0xFFFFA500)],
+      icon: CupertinoIcons.star_fill,
+      title: AppLocalizations.of(context)!.showStarRatings,
+      subtitle: AppLocalizations.of(context)!.showStarRatingsSubtitle,
+      value: _showStarRatings,
+      onChanged: (value) async {
           setState(() => _showStarRatings = value);
           await _playerUiSettings.setShowStarRatings(value);
         },
-      ),
     );
   }
 
   Widget _buildMiniPlayerHeartToggle() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFFFF2D55), Color(0xFFFF6B6B)],
-        icon: CupertinoIcons.heart_fill,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.showMiniPlayerHeart,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.showMiniPlayerHeartSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _showMiniPlayerHeart,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFFF2D55), Color(0xFFFF6B6B)],
+      icon: CupertinoIcons.heart_fill,
+      title: AppLocalizations.of(context)!.showMiniPlayerHeart,
+      subtitle: AppLocalizations.of(context)!.showMiniPlayerHeartSubtitle,
+      value: _showMiniPlayerHeart,
+      onChanged: (value) async {
           setState(() => _showMiniPlayerHeart = value);
           await _playerUiSettings.setShowMiniPlayerHeart(value);
         },
-      ),
     );
   }
 
   Widget _buildMiniPlayerRepeatToggle() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
-        icon: CupertinoIcons.repeat,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.showMiniPlayerRepeat,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.showMiniPlayerRepeatSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _showMiniPlayerRepeat,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
+      icon: CupertinoIcons.repeat,
+      title: AppLocalizations.of(context)!.showMiniPlayerRepeat,
+      subtitle: AppLocalizations.of(context)!.showMiniPlayerRepeatSubtitle,
+      value: _showMiniPlayerRepeat,
+      onChanged: (value) async {
           setState(() => _showMiniPlayerRepeat = value);
           await _playerUiSettings.setShowMiniPlayerRepeat(value);
         },
-      ),
     );
   }
 
   Widget _buildMiniPlayerShuffleToggle() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
-        icon: CupertinoIcons.shuffle,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.showMiniPlayerShuffle,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.showMiniPlayerShuffleSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _showMiniPlayerShuffle,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFF5856D6), Color(0xFF7B68EE)],
+      icon: CupertinoIcons.shuffle,
+      title: AppLocalizations.of(context)!.showMiniPlayerShuffle,
+      subtitle: AppLocalizations.of(context)!.showMiniPlayerShuffleSubtitle,
+      value: _showMiniPlayerShuffle,
+      onChanged: (value) async {
           setState(() => _showMiniPlayerShuffle = value);
           await _playerUiSettings.setShowMiniPlayerShuffle(value);
         },
-      ),
     );
   }
 
-
-
   Widget _buildLiveLyricUnderArtworkToggle() {
     final l10n = AppLocalizations.of(context)!;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF5856D6), Color(0xFFAF52DE)],
-        icon: CupertinoIcons.quote_bubble_fill,
-      ),
-      title: Text(
-        l10n.lyricsUnderArtwork,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        l10n.lyricsUnderArtworkSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _showLiveLyricUnderArtwork,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFF5856D6), Color(0xFFAF52DE)],
+      icon: CupertinoIcons.quote_bubble_fill,
+      title: l10n.lyricsUnderArtwork,
+      subtitle: l10n.lyricsUnderArtworkSubtitle,
+      value: _showLiveLyricUnderArtwork,
+      onChanged: (value) async {
           setState(() => _showLiveLyricUnderArtwork = value);
           await _playerUiSettings.setShowLiveLyricUnderArtwork(value);
         },
-      ),
     );
   }
 
   Widget _buildLiveSearchToggle() {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFFFF9500), Color(0xFFFFCC00)],
-        icon: CupertinoIcons.search,
-      ),
-      title: Text(
-        AppLocalizations.of(context)!.liveSearch,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.liveSearchSubtitle,
-        style: TextStyle(
-          fontSize: 13,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: CupertinoSwitch(
-        value: _liveSearch,
-        activeTrackColor: Theme.of(context).colorScheme.primary,
-        onChanged: (value) async {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFFF9500), Color(0xFFFFCC00)],
+      icon: CupertinoIcons.search,
+      title: AppLocalizations.of(context)!.liveSearch,
+      subtitle: AppLocalizations.of(context)!.liveSearchSubtitle,
+      value: _liveSearch,
+      onChanged: (value) async {
           setState(() => _liveSearch = value);
           await _playerUiSettings.setLiveSearch(value);
         },
-      ),
+    );
+  }
+
+  Widget _buildFavoritePlaylistsOnHomeToggle() {
+    return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFFA243C), Color(0xFFFF2D55)],
+      icon: CupertinoIcons.heart_fill,
+      title: AppLocalizations.of(context)!.showFavoritePlaylistsOnHome,
+      subtitle: AppLocalizations.of(context)!.showFavoritePlaylistsOnHomeSubtitle,
+      value: _showFavoritePlaylistsOnHome,
+      onChanged: (value) async {
+        setState(() => _showFavoritePlaylistsOnHome = value);
+        await _playerUiSettings.setShowFavoritePlaylistsOnHome(value);
+      },
     );
   }
 
@@ -494,7 +445,8 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
             Flexible(
               child: Text(
                 label,
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                style:
+                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -511,34 +463,14 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
   Widget _buildRecommendationsToggle() {
     return Consumer<RecommendationService>(
       builder: (context, service, _) {
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
-          ),
-          leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFFFF2D55), Color(0xFFFF6B6B)],
-        icon: CupertinoIcons.sparkles,
-      ),
-          title: Text(
-            AppLocalizations.of(context)!.enableRecommendations,
-            style: const TextStyle(fontSize: 16),
-          ),
-          subtitle: Text(
-            AppLocalizations.of(context)!.enableRecommendationsSubtitle,
-            style: TextStyle(
-              fontSize: 13,
-              color: context.isDark
-                  ? AppTheme.darkSecondaryText
-                  : AppTheme.lightSecondaryText,
-            ),
-          ),
-          trailing: CupertinoSwitch(
-            value: service.enabled,
-            activeTrackColor: Theme.of(context).colorScheme.primary,
-            onChanged: (value) => service.setEnabled(value),
-          ),
-        );
+        return SettingsSwitchTile(
+      gradientColors: const [Color(0xFFFF2D55), Color(0xFFFF6B6B)],
+      icon: CupertinoIcons.sparkles,
+      title: AppLocalizations.of(context)!.enableRecommendations,
+      subtitle: AppLocalizations.of(context)!.enableRecommendationsSubtitle,
+      value: service.enabled,
+      onChanged: (value) => service.setEnabled(value),
+    );
       },
     );
   }
@@ -638,7 +570,7 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
             width: 32,
             height: 32,
             decoration: BoxDecoration(
-              color: const Color(0xFF5865F2), 
+              color: const Color(0xFF5865F2),
               borderRadius: BorderRadius.circular(8),
             ),
             child: const Icon(
@@ -665,7 +597,7 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
             activeTrackColor: Theme.of(context).colorScheme.primary,
             onChanged: (value) async {
               await player.setDiscordRpcEnabled(value);
-              
+
               setState(() {});
             },
           ),
@@ -701,7 +633,8 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
               size: 18,
             ),
           ),
-          title: Text(l10n.discordStatusText, style: const TextStyle(fontSize: 16)),
+          title: Text(l10n.discordStatusText,
+              style: const TextStyle(fontSize: 16)),
           subtitle: Text(
             l10n.discordStatusTextSubtitle,
             style: TextStyle(
@@ -735,9 +668,22 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
     return Consumer<LocaleService>(
       builder: (context, localeService, _) {
         final currentLocale = localeService.currentLocale;
-        final currentLanguageCode = currentLocale?.languageCode ?? 'en';
-        final currentLanguageName =
-            LocaleService.supportedLanguages[currentLanguageCode] ?? 'English';
+        final String currentLanguageName;
+
+        if (currentLocale == null) {
+          final resolvedLocale = Localizations.localeOf(context);
+          final systemName =
+              LocaleService.supportedLanguages[resolvedLocale.languageCode] ??
+                  resolvedLocale.languageCode.toUpperCase();
+          final defaultLabel =
+              AppLocalizations.of(context)?.systemDefault ?? 'System Default';
+          currentLanguageName = '$defaultLabel ($systemName)';
+        } else {
+          final currentLanguageCode = currentLocale.languageCode;
+          currentLanguageName =
+              LocaleService.supportedLanguages[currentLanguageCode] ??
+                  currentLanguageCode.toUpperCase();
+        }
 
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(
@@ -745,9 +691,9 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
             vertical: 4,
           ),
           leading: SettingsIconBadge(
-        gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
-        icon: CupertinoIcons.globe,
-      ),
+            gradientColors: const [Color(0xFF34C759), Color(0xFF30D158)],
+            icon: CupertinoIcons.globe,
+          ),
           title: Text(
             AppLocalizations.of(context)!.language,
             style: const TextStyle(fontSize: 16),
@@ -812,9 +758,7 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                updated
-                    ? l10n.translationsUpdated
-                    : l10n.translationsUpToDate,
+                updated ? l10n.translationsUpdated : l10n.translationsUpToDate,
               ),
               backgroundColor: updated ? const Color(0xFF34C759) : null,
             ),
@@ -866,19 +810,25 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
   }
 
   void _showLanguagePicker(BuildContext context, LocaleService localeService) {
+    final resolvedLocale = Localizations.localeOf(context);
+    final systemLangName =
+        LocaleService.supportedLanguages[resolvedLocale.languageCode] ??
+            resolvedLocale.languageCode.toUpperCase();
+    final systemPercentage =
+        LocaleService.getCompletionPercentage(resolvedLocale.languageCode);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (context) => Container(
-        height: MediaQuery.of(context).size.height * 0.7,
+        height: MediaQuery.of(context).size.height * 0.75,
         decoration: BoxDecoration(
           color: context.isDark ? AppTheme.darkSurface : Colors.white,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: Column(
           children: [
-            
             Container(
               margin: const EdgeInsets.only(top: 8, bottom: 4),
               width: 40,
@@ -888,21 +838,40 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
-            
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
               child: Row(
                 children: [
                   const Icon(CupertinoIcons.globe, size: 24),
                   const SizedBox(width: 12),
-                  Text(
-                    AppLocalizations.of(context)!.selectLanguage,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppLocalizations.of(context)!.selectLanguage,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          AppLocalizations.of(context)
+                                  ?.communityTranslationsSubtitle ??
+                              'Translations are provided by the community on Crowdin',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: context.isDark
+                                ? AppTheme.darkSecondaryText
+                                : AppTheme.lightSecondaryText,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
-                  const Spacer(),
                   IconButton(
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.pop(context),
@@ -911,12 +880,21 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
               ),
             ),
             const Divider(height: 1),
-            
             ListTile(
               leading: const Icon(CupertinoIcons.device_phone_portrait),
               title: Text(AppLocalizations.of(context)!.systemDefault),
+              subtitle: Text(
+                '$systemLangName • $systemPercentage%',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.isDark
+                      ? AppTheme.darkSecondaryText
+                      : AppTheme.lightSecondaryText,
+                ),
+              ),
               trailing: localeService.currentLocale == null
-                  ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                  ? Icon(Icons.check,
+                      color: Theme.of(context).colorScheme.primary)
                   : null,
               onTap: () {
                 localeService.setLocale(null);
@@ -924,20 +902,36 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
               },
             ),
             const Divider(height: 1),
-            
             Expanded(
               child: ListView(
                 children: LocaleService.supportedLanguages.entries.map((entry) {
                   final isSelected =
                       localeService.currentLocale?.languageCode == entry.key;
+                  final percentage =
+                      LocaleService.getCompletionPercentage(entry.key);
                   return ListTile(
                     leading: Text(
                       _getFlagEmoji(entry.key),
                       style: const TextStyle(fontSize: 24),
                     ),
                     title: Text(entry.value),
+                    subtitle: Text(
+                      '$percentage%',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: percentage >= 80
+                            ? const Color(0xFF34C759)
+                            : (percentage >= 40
+                                ? const Color(0xFFFF9500)
+                                : (context.isDark
+                                    ? AppTheme.darkSecondaryText
+                                    : AppTheme.lightSecondaryText)),
+                      ),
+                    ),
                     trailing: isSelected
-                        ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
+                        ? Icon(Icons.check,
+                            color: Theme.of(context).colorScheme.primary)
                         : null,
                     onTap: () {
                       localeService.setLocale(Locale(entry.key));
@@ -970,15 +964,83 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
     );
   }
 
+  Widget _buildLayoutModeSelector() {
+    final options = {
+      'auto': 'Auto (Responsive)',
+      'mobile': 'Mobile (Bottom Bar)',
+      'desktop': 'Desktop (Sidebar)',
+    };
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      title: const Text('Layout Mode'),
+      subtitle: const Text('Choose between responsive, mobile, or desktop interface'),
+      trailing: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _layoutMode,
+          items: options.entries.map((e) {
+            return DropdownMenuItem(
+              value: e.key,
+              child: Text(e.value),
+            );
+          }).toList(),
+          onChanged: (val) {
+            if (val != null) {
+              setState(() => _layoutMode = val);
+              _playerUiSettings.setLayoutMode(val);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildArtworkResolutionSelector() {
+    final options = {
+      'low': 'Low (300px)',
+      'normal': 'Normal (600px)',
+      'high': 'High (Original)',
+    };
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      title: const Text('Artwork Resolution'),
+      trailing: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _artworkResolution,
+          items: options.entries.map((e) {
+            return DropdownMenuItem(
+              value: e.key,
+              child: Text(e.value),
+            );
+          }).toList(),
+          onChanged: (val) {
+            if (val != null) {
+              setState(() => _artworkResolution = val);
+              _playerUiSettings.setArtworkResolution(val);
+              ImageUrlCache.clear();
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _buildLyricsAlignmentSelector() {
     final l10n = AppLocalizations.of(context)!;
     return ListTile(
       title: Text(l10n.lyricsAlignment),
-      subtitle: Text(_lyricsAlignment == 'center' ? l10n.lyricsAlignmentCentered : l10n.lyricsAlignmentLeft),
+      subtitle: Text(_lyricsAlignment == 'center'
+          ? l10n.lyricsAlignmentCentered
+          : l10n.lyricsAlignmentLeft),
       trailing: SegmentedButton<String>(
         segments: [
-          ButtonSegment(value: 'left', label: Text(l10n.alignLeft), icon: const Icon(Icons.format_align_left, size: 16)),
-          ButtonSegment(value: 'center', label: Text(l10n.alignCenter), icon: const Icon(Icons.format_align_center, size: 16)),
+          ButtonSegment(
+              value: 'left',
+              label: Text(l10n.alignLeft),
+              icon: const Icon(Icons.format_align_left, size: 16)),
+          ButtonSegment(
+              value: 'center',
+              label: Text(l10n.alignCenter),
+              icon: const Icon(Icons.format_align_center, size: 16)),
         ],
         selected: {_lyricsAlignment},
         onSelectionChanged: (val) async {
@@ -1003,6 +1065,123 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
     );
   }
 
+  Widget _buildLyricsKeepScreenOnToggle() {
+    final l10n = AppLocalizations.of(context)!;
+    return SwitchListTile.adaptive(
+      title: Text(l10n.lyricsKeepScreenOn),
+      subtitle: Text(l10n.lyricsKeepScreenOnSubtitle),
+      value: _lyricsKeepScreenOn,
+      onChanged: (val) async {
+        await _playerUiSettings.setLyricsKeepScreenOn(val);
+        setState(() => _lyricsKeepScreenOn = val);
+      },
+    );
+  }
+
+  Widget _buildLyricsTranslationToggle() {
+    final l10n = AppLocalizations.of(context)!;
+    return SwitchListTile.adaptive(
+      title: Text(l10n.lyricsTranslation),
+      subtitle: Text(l10n.lyricsTranslationSubtitle),
+      value: _lyricsTranslationEnabled,
+      onChanged: (val) async {
+        await _playerUiSettings.setLyricsTranslationEnabled(val);
+        setState(() => _lyricsTranslationEnabled = val);
+      },
+    );
+  }
+
+  Widget _buildLyricsTranslationLanguageSelector() {
+    final l10n = AppLocalizations.of(context)!;
+    const languages = [
+      ('en', 'English'),
+      ('it', 'Italiano'),
+      ('es', 'Español'),
+      ('fr', 'Français'),
+      ('de', 'Deutsch'),
+      ('ja', '日本語 (Japanese)'),
+      ('ko', '한국어 (Korean)'),
+      ('zh', '中文 (Chinese)'),
+      ('pt', 'Português'),
+      ('ru', 'Русский (Russian)'),
+      ('ar', 'العربية (Arabic)'),
+      ('hi', 'हिन्दी (Hindi)'),
+    ];
+    final currentLabel = languages
+        .firstWhere(
+          (entry) => entry.$1 == _lyricsTranslationLanguage,
+          orElse: () => (_lyricsTranslationLanguage, _lyricsTranslationLanguage),
+        )
+        .$2;
+
+    return SettingsListTile(
+      gradientColors: const [Color(0xFF30D158), Color(0xFF34C759)],
+      icon: Icons.translate_rounded,
+      title: l10n.lyricsTranslationLanguage,
+      subtitle: currentLabel,
+      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+      onTap: _showLyricsTranslationLanguageDialog,
+    );
+  }
+
+  Future<void> _showLyricsTranslationLanguageDialog() async {
+    final l10n = AppLocalizations.of(context);
+    const languages = [
+      ('en', 'English'),
+      ('it', 'Italiano'),
+      ('es', 'Español'),
+      ('fr', 'Français'),
+      ('de', 'Deutsch'),
+      ('ja', '日本語 (Japanese)'),
+      ('ko', '한국어 (Korean)'),
+      ('zh', '中文 (Chinese)'),
+      ('pt', 'Português'),
+      ('ru', 'Русский (Russian)'),
+      ('ar', 'العربية (Arabic)'),
+      ('hi', 'हिन्दी (Hindi)'),
+    ];
+
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n?.lyricsTranslationLanguage ?? 'Translation Language'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: languages.length,
+            itemBuilder: (context, index) {
+              final entry = languages[index];
+              final isSelected = entry.$1 == _lyricsTranslationLanguage;
+              return ListTile(
+                title: Text(entry.$2),
+                leading: Icon(
+                  isSelected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color:
+                      isSelected ? Theme.of(context).colorScheme.primary : null,
+                ),
+                onTap: () => Navigator.pop(context, entry.$1),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n?.cancel ?? 'Cancel'),
+          ),
+        ],
+      ),
+    );
+
+    if (selected != null && selected != _lyricsTranslationLanguage) {
+      await _playerUiSettings.setLyricsTranslationLanguage(selected);
+      setState(() => _lyricsTranslationLanguage = selected);
+    }
+  }
+
   Widget _buildWindowTitlebarToggle() {
     final l10n = AppLocalizations.of(context)!;
     return SwitchListTile.adaptive(
@@ -1014,11 +1193,182 @@ class _SettingsDisplayTabState extends State<SettingsDisplayTab> {
         setState(() => _hideWindowTitlebar = val);
         if (_isDesktop) {
           try {
-            await windowManager.setTitleBarStyle(val ? TitleBarStyle.hidden : TitleBarStyle.normal);
+            await windowManager.setTitleBarStyle(
+                val ? TitleBarStyle.hidden : TitleBarStyle.normal);
           } catch (_) {}
         }
       },
     );
+  }
+
+  Widget _buildSpotverlaySection() {
+    final l10n = AppLocalizations.of(context)!;
+    return SettingsSectionCard(
+      title: l10n.desktopOverlaySection.toUpperCase(),
+      children: [
+        SettingsListTile(
+          gradientColors: const [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+          icon: CupertinoIcons.layers_alt_fill,
+          title: l10n.spotverlayTitle,
+          subtitle: l10n.spotverlayDescription,
+          trailing: Icon(
+            Icons.open_in_new_rounded,
+            size: 18,
+            color: context.isDark
+                ? AppTheme.darkSecondaryText
+                : AppTheme.lightSecondaryText,
+          ),
+          onTap: () async {
+            final uri = Uri.parse('https://github.com/dddevid/Spotverlay');
+            try {
+              if (await canLaunchUrl(uri)) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            } catch (e) {
+              debugPrint('Error launching Spotverlay URL: $e');
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVisualizerSection() {
+    final l10n = AppLocalizations.of(context);
+    final isEnabled = _visualizerEnabled;
+
+    final styleLabel = _visualizerStyle == 'bars'
+        ? (l10n?.visualizerStyleBars ?? 'Spectrum Bars')
+        : (_visualizerStyle == 'wave'
+            ? (l10n?.visualizerStyleWave ?? 'Waveform')
+            : (l10n?.visualizerStyleCircle ?? 'Radial Ring'));
+
+    final colorLabel = _visualizerColorMode == 'artwork'
+        ? (l10n?.visualizerColorArtwork ?? 'Album Artwork Palette')
+        : (_visualizerColorMode == 'rainbow'
+            ? (l10n?.visualizerColorRainbow ?? 'Rainbow Spectrum')
+            : (l10n?.visualizerColorAccent ?? 'Accent Color'));
+
+    return SettingsSectionCard(
+      title: l10n?.visualizerSection.toUpperCase() ?? 'MUSIC VISUALIZER',
+      children: [
+        SettingsSwitchTile(
+          icon: CupertinoIcons.waveform_path_ecg,
+          title: l10n?.visualizerEnable ?? 'Music Visualizer',
+          subtitle: l10n?.visualizerEnableSubtitle ??
+              'Show real-time audio visualization in Now Playing',
+          value: _visualizerEnabled,
+          onChanged: (val) {
+            setState(() => _visualizerEnabled = val);
+            _playerUiSettings.setVisualizerEnabled(val);
+          },
+        ),
+        if (isEnabled) ...[
+          const SettingsDivider(),
+          SettingsListTile(
+            icon: CupertinoIcons.slider_horizontal_3,
+            title: l10n?.visualizerStyle ?? 'Visualizer Style',
+            subtitle: styleLabel,
+            trailing: const Icon(CupertinoIcons.chevron_forward, size: 16),
+            onTap: _showVisualizerStyleDialog,
+          ),
+          const SettingsDivider(),
+          SettingsListTile(
+            icon: CupertinoIcons.paintbrush,
+            title: l10n?.visualizerColorMode ?? 'Visualizer Colors',
+            subtitle: colorLabel,
+            trailing: const Icon(CupertinoIcons.chevron_forward, size: 16),
+            onTap: _showVisualizerColorModeDialog,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _showVisualizerStyleDialog() async {
+    final l10n = AppLocalizations.of(context);
+    final styles = [
+      ('bars', l10n?.visualizerStyleBars ?? 'Spectrum Bars'),
+      ('wave', l10n?.visualizerStyleWave ?? 'Waveform'),
+      ('circle', l10n?.visualizerStyleCircle ?? 'Radial Ring'),
+    ];
+
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n?.visualizerStyle ?? 'Visualizer Style'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: styles.map((entry) {
+            final isSelected = entry.$1 == _visualizerStyle;
+            return ListTile(
+              title: Text(entry.$2),
+              leading: Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? Theme.of(context).colorScheme.primary : null,
+              ),
+              onTap: () => Navigator.pop(context, entry.$1),
+            );
+          }).toList(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n?.cancel ?? 'Cancel'),
+          ),
+        ],
+      ),
+    );
+
+    if (selected != null && selected != _visualizerStyle) {
+      await _playerUiSettings.setVisualizerStyle(selected);
+      setState(() => _visualizerStyle = selected);
+    }
+  }
+
+  Future<void> _showVisualizerColorModeDialog() async {
+    final l10n = AppLocalizations.of(context);
+    final modes = [
+      ('artwork', l10n?.visualizerColorArtwork ?? 'Album Artwork Palette'),
+      ('accent', l10n?.visualizerColorAccent ?? 'Accent Color'),
+      ('rainbow', l10n?.visualizerColorRainbow ?? 'Rainbow Spectrum'),
+    ];
+
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n?.visualizerColorMode ?? 'Visualizer Colors'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: modes.map((entry) {
+            final isSelected = entry.$1 == _visualizerColorMode;
+            return ListTile(
+              title: Text(entry.$2),
+              leading: Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? Theme.of(context).colorScheme.primary : null,
+              ),
+              onTap: () => Navigator.pop(context, entry.$1),
+            );
+          }).toList(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n?.cancel ?? 'Cancel'),
+          ),
+        ],
+      ),
+    );
+
+    if (selected != null && selected != _visualizerColorMode) {
+      await _playerUiSettings.setVisualizerColorMode(selected);
+      setState(() => _visualizerColorMode = selected);
+    }
   }
 }
 
@@ -1036,9 +1386,21 @@ class _ThemeModeSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final options = [
-      (mode: ThemeMode.system, label: AppLocalizations.of(context)!.themeModeSystem, icon: CupertinoIcons.device_phone_portrait),
-      (mode: ThemeMode.light, label: AppLocalizations.of(context)!.themeModeLight, icon: CupertinoIcons.sun_max_fill),
-      (mode: ThemeMode.dark, label: AppLocalizations.of(context)!.themeModeDark, icon: CupertinoIcons.moon_fill),
+      (
+        mode: ThemeMode.system,
+        label: AppLocalizations.of(context)!.themeModeSystem,
+        icon: CupertinoIcons.device_phone_portrait
+      ),
+      (
+        mode: ThemeMode.light,
+        label: AppLocalizations.of(context)!.themeModeLight,
+        icon: CupertinoIcons.sun_max_fill
+      ),
+      (
+        mode: ThemeMode.dark,
+        label: AppLocalizations.of(context)!.themeModeDark,
+        icon: CupertinoIcons.moon_fill
+      ),
     ];
 
     final accent = Theme.of(context).colorScheme.primary;
@@ -1103,37 +1465,78 @@ class _AccentColorPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Wrap(
       spacing: 10,
       runSpacing: 10,
       children: AccentColor.values.map((color) {
         final isSelected = selected == color;
-        return GestureDetector(
-          onTap: () => onChanged(color),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: color.color,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: isSelected ? Colors.white : Colors.transparent,
-                width: 2.5,
-              ),
-              boxShadow: isSelected
-                  ? [
-                      BoxShadow(
-                        color: color.color.withValues(alpha: 0.6),
-                        blurRadius: 8,
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : null,
+        final isDynamic = color.isDynamic;
+
+        final decoration = isDynamic
+            ? BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const SweepGradient(
+                  colors: [
+                    Color(0xFF6750A4),
+                    Color(0xFF006C50),
+                    Color(0xFF7D5260),
+                    Color(0xFF00639B),
+                    Color(0xFF6750A4),
+                  ],
+                ),
+                border: Border.all(
+                  color: isSelected ? Colors.white : Colors.transparent,
+                  width: 2.5,
+                ),
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color:
+                              theme.colorScheme.primary.withValues(alpha: 0.6),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              )
+            : BoxDecoration(
+                color: color.color,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isSelected ? Colors.white : Colors.transparent,
+                  width: 2.5,
+                ),
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: color.color.withValues(alpha: 0.6),
+                          blurRadius: 8,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              );
+
+        final l10n = AppLocalizations.of(context);
+        return Tooltip(
+          message: isDynamic
+              ? (l10n?.dynamicColor ?? 'Material You (Dynamic Color)')
+              : '',
+          child: GestureDetector(
+            onTap: () => onChanged(color),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              width: 32,
+              height: 32,
+              decoration: decoration,
+              child: isSelected
+                  ? const Icon(Icons.check, color: Colors.white, size: 16)
+                  : (isDynamic
+                      ? const Icon(Icons.auto_awesome,
+                          color: Colors.white, size: 14)
+                      : null),
             ),
-            child: isSelected
-                ? const Icon(Icons.check, color: Colors.white, size: 16)
-                : null,
           ),
         );
       }).toList(),

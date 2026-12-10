@@ -5,6 +5,219 @@ All notable changes to Musly will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-08
+
+### Added
+
+- **Lidarr, MusicBrainz & ListenBrainz Discovery (#286)**
+  - Added Lidarr integration and MusicBrainz/ListenBrainz discovery support.
+- **Inline Bilingual Lyrics Translation (#285)**
+  - Added inline bilingual translation for synchronized and unsynchronized lyrics.
+- **Customizable Music Visualizer (#284)**
+  - Added customizable music visualizer in Now Playing and Display Settings.
+- **Configurable Offline Download Quality (#273)**
+  - Added download quality setting for offline track downloads.
+- **Manual Check for Updates (#269)**
+  - Added manual "Check for Updates" button in Settings.
+- **Now Playing Quick Open & Layout Mode (#278)**
+  - Allowed opening Now Playing directly from the player bar and added a layout mode setting.
+- **Queue & Playlist Management (#276)**
+  - Added queue song removal, 1-song similar tracks generation, and "Remove song from playlist" action in the song options modal.
+- **Liquid Glass UI & Platform-Adaptive Icons**
+  - Implemented Liquid Glass blur and content under-scroll layering.
+  - Switched to platform-adaptive SF/Cupertino icons on iOS/macOS and Material icons on other platforms.
+- **Homebrew Cask Support (#228)**
+  - Added `Casks/musly.rb` for installing Musly on macOS via Homebrew (`brew tap dddevid/musly https://github.com/dddevid/Musly && brew install --cask musly`).
+
+### Fixed
+
+- **Android Playback Notification (#291)**
+  - Requested runtime `POST_NOTIFICATIONS` permission on Android 13+ so background playback notifications appear in the status bar and notification shade.
+- **Tizen Native (`.tpk`) Release Build**
+  - Installed `TIZEN-8.0-NativeAppDevelopment-CLI`, GCC toolchain, and .NET SDK in the CI `build-tizen` job so `.tpk` packages are built and uploaded to GitHub Releases.
+- **Android & Media Controls (#288, #275, #294)**
+  - Fixed cold-start media button playback, back swipe closing Now Playing instead of underlying pages, and releasing the Android wake lock 5 minutes after playback stops.
+- **UPnP / DLNA Hardening (#270, #294)**
+  - Hardened volume event handling, dropped stale poll results from disconnected renderers, and preserved renderer state across idle wake lock release.
+- **Offline Downloads & Android Auto (#287, #289, #290, #293)**
+  - Fixed Downloads screen finding `OfflineService`, offline playlist track listing without connection, top-up downloads for newly added playlist tracks, and faster offline mode prompt when the server is unreachable.
+- **Audio Player & Seeking (#271, #272)**
+  - Supported reliable range seeking on long streaming tracks and applied pitch when preserve pitch is toggled.
+- **YouTube / Web Stream & UI Polish (#279, #280, #283, #277)**
+  - Fixed artist info and screen navigation in web stream mode, prevented space bar shortcut from toggling playback while typing, preserved natural aspect ratio for wide cover art, and refined motion/accessibility/contrast across light and dark modes.
+- **Translations**
+  - Updated translations from Crowdin.
+
+## [2.0.3] - 2026-10-18
+
+### Added
+
+- **No-Login Playlist Import (Spotify & YouTube Music)**
+  - Added `PlaylistImportService` allowing users to import public playlists directly from Spotify and YouTube Music URLs without needing an account, login credentials, or developer API keys.
+  - Added modern interactive `ImportPlaylistDialog` with live preview, concurrent track matching, progress feedback, and persistent local SQLite database storage.
+  - Matches imported Spotify tracks exclusively against YouTube Music Song catalog items (`musicResponsiveListItemRenderer`) rather than generic videos, ensuring official audio tracks and avoiding music video versions.
+  - Resolves high-resolution 1:1 square artwork on playlist import for flawless fullscreen player display.
+
+- **In-App Auto-Update System & Release Manager**
+  - Added integrated `UpdateService` checking GitHub Releases API for new versions automatically on startup (throttled every 24h) and on demand via Settings.
+  - Multi-platform asset detection automatically downloading the appropriate installer/package for the running OS: Android (`.apk`), Windows (`-setup.exe`), macOS (`.dmg`), and Linux (`.tar.gz`).
+  - Added `UpdateDialog` featuring changelog viewer, animated download progress bar, installer launch, and "Skip version" option.
+  - Added manual "Check for Updates" action in Settings -> About tab.
+
+- **Desktop Player Bar Quick Actions & Playlist Navigation (Fixes #265)**
+  - Added dedicated playlist button (`Icons.queue_music_rounded`) and 3-dots more options button (`Icons.more_vert_rounded`) directly in the desktop player bar (`DesktopPlayerBar`).
+  - Clicking the playlist button navigates directly to the currently playing song's parent playlist detail screen, preserving active navigation state.
+  - Clicking the 3-dots button opens `SongOptionsModal` for quick access to track operations (favorite, add to playlist, view album/artist, download, etc.).
+
+- **Favorite Playlists on Home Screen (Fixes #267)**
+  - Added setting to display pinned and favorite playlists as dedicated horizontal scrolling rows on the Home screen.
+  - Fully integrated with `FavoritePlaylistsService` and localized toggle in Display Settings.
+
+- **Spotverlay Desktop Lyrics Overlay Recommendation**
+  - Added recommendation card for Spotverlay desktop overlay in Settings -> Display -> Desktop Integration.
+  - Fully localized across all 27 supported languages.
+
+- **Playlist Deletion & Lifecycle Management**
+  - Added delete playlist action with confirmation dialog in the playlist detail screen (`PlaylistScreen`), Library playlists tab, and playlist options modal (`PlaylistOptionsModal`).
+  - Seamlessly handles playlist deletion across Subsonic/Navidrome servers and Web Stream local playlists.
+
+- **Expanded Linux Distribution Packaging (.deb, .rpm, .pkg.tar.zst, .AppImage, .flatpak, .snap)**
+  - Automated CI pipelines to package and publish Musly for every major Linux ecosystem:
+    - **Debian / Ubuntu / Mint**: `.deb` package
+    - **Fedora / RHEL / openSUSE**: `.rpm` package
+    - **Arch Linux / Manjaro**: `.pkg.tar.zst` package
+    - **Universal AppImage**: `.AppImage` executable across any distribution
+    - **Flatpak**: `.flatpak` standalone single-file bundle
+    - **Snap**: `.snap` package
+    - **Portable**: `.tar.gz` standalone archive
+
+### Fixed
+
+- **iOS 15 Compatibility Preservation**
+  - Maintained backward compatibility down to iOS 15.0 by disabling automatic Swift Package Manager plugin conversion and enforcing CocoaPods deployment target definitions, avoiding Google Cast SPM platform constraint conflicts.
+
+- **Repeat Button Visual State & Audio Session Sync (Fixes #253)**
+  - Distinctly renders `Icons.repeat_one_rounded` when `RepeatMode.one` is active, with active pill background and indicator dot.
+  - Synchronizes `RepeatMode` on app initialization with audio player `LoopMode` and wires media session repeat and shuffle handlers.
+
+- **Screen Timeout Pausing During Lyrics (Fixes #259)**
+  - Automatically pauses screen timeout via centralized `WakelockService` when viewing synchronized lyrics in Now Playing and Desktop lyrics panel.
+  - Added configurable "Keep Screen On" toggle in Settings -> Display -> Lyrics Display.
+
+- **ReplayGain Loudness Normalization on Track Start & Autoplay (Fixes #260)**
+  - Automatically parses and applies ReplayGain loudness normalization tags immediately when selecting a track and during gapless autoplay across Android, Windows, and Linux.
+  - Re-applies ReplayGain when native audio stream transitions to ready or starts playing, resolving Media Foundation and ExoPlayer volume resets.
+
+- **Playing Animated Equalizer Centering & Baseline Jitter (Fixes #261)**
+  - Centered animated equalizer bars over song cover and locked height to 16.0 to eliminate dynamic baseline jitter during animation playback.
+  - Equalizer animates strictly when the song is actively playing.
+
+- **Custom Playlist Cover Display Consistency (Fixes #262)**
+  - Ensured custom uploaded playlist covers are consistently rendered across sidebar, playlist details screen, and home page.
+
+- **Unsynced Lyrics Highlight on Windows (Fixes #263)**
+  - Resolved text rendering and highlight glitches for unsynced lyrics on Windows desktop.
+
+- **Home Page Song Cover Quality & Caching (Fixes #264)**
+  - Improved album and song artwork resolution caching and thumbnail decoding performance on the Home screen.
+
+- **Library Albums & Songs Loading (Fixes #266)**
+  - Fixed empty albums and songs tabs loading and background sync in `LibraryProvider`.
+
+- **Mini Player Progress Bar & Navbar Preservation**
+  - Fixed real-time position streaming in mini player progress bar and preserved navigation bar state during playlist transitions.
+
+- **Queue Auto-Scroll to Current Track (Fixes #268)**
+  - Opening the queue now automatically scrolls to center and highlight the currently playing track.
+
+- **Security & Performance Hardening**
+  - Optimized image decoding memory cache in `AlbumArtwork` for thumbnails.
+  - Cached merged local/remote lookups with O(1) performance in `LibraryProvider`.
+  - Properly disposed native audio resources in `PlayerProvider.dispose()`.
+  - Disabled `android:allowBackup` in AndroidManifest.xml for improved security.
+  - Per-installation encrypted fallback keys in `StorageService` with automatic migration.
+  - Cross-platform path handling for Windows in `OfflineService` and `SettingsStorageTab`.
+
+## [2.0.2] - 2026-08-26
+
+### Added
+
+- **Material 3 Dynamic Theme Color (Material You / Pixel OS / OneUI)**
+  - Added support for dynamic wallpaper-based accent colors on Android 12+ / Pixel / OneUI devices via Material 3 / `dynamic_color`.
+  - Added interactive dynamic color option with dedicated Material 3 palette indicator in Display Settings (`_AccentColorPicker`).
+  - Extended `AccentColor` enum with `dynamicColor` (`'dynamic'`) and fallback mechanism for platforms without system dynamic schemes.
+
+- **Language Selector & Community Translation Progress**
+  - Resolved an issue where selecting "System Default" would erroneously display "English" regardless of the device's actual system language; it now resolves and displays the active system language name (e.g. `System Default (Italiano)`).
+  - Added Crowdin community translation attribution in the language picker header and dynamic completion percentage tags (`%`) for each supported language.
+
+- **Now Playing Star Ratings & Direct Favorite Button**
+  - Added interactive 5-star rating bar (`NowPlayingStarRating`) in the fullscreen Now Playing screen (in both portrait and landscape layouts) that dynamically respects the "Show Star Ratings" toggle and syncs directly to Subsonic/Navidrome servers.
+  - Added dedicated Heart/Favorite toggle button in the Now Playing metadata row for instant 1-tap favoriting alongside the Add to Playlist button.
+
+- **Search Radio Queue Generation & Continuous Auto-Refill**
+  - When playing a song directly from search results, Musly dynamically creates a radio queue populated with similar songs (matching genre, artist top tracks, and recommendations) instead of playing consecutive unrelated search query results.
+  - Added continuous automatic queue replenishment: when an automatic queue or AutoDJ queue is nearing the end (<= 3 songs remaining) or finishes, Musly automatically discovers and appends more similar tracks to the queue and audio source so continuous playback never stops.
+
+- **Desktop UI/UX Redesign (Musly Desktop Parity)**
+  - Redesigned the entire Desktop layout, navigation, and player components to match `Musly-Desktop` 1:1:
+    - **Left Navigation Sidebar (`DesktopNavigationSidebar`)**: 240px wide sleek black sidebar (`#000000`) with rounded app logo, Home, Search, Library, Settings, `YOUR LIBRARY` section with Playlists, Liked Songs, Radio, playlist creation modal, and bottom Disconnect action.
+    - **Bottom Player Bar (`DesktopPlayerBar`)**: 90px dark bar (`#181818`) with 56x56 rounded artwork, title/artist info, 1-tap heart favorite button, centered playback controls (shuffle, previous, white 40x40 circle play/pause with hover scale, next, repeat), clean custom progress slider, volume controls, connect button, and toggle buttons for Queue and Lyrics panels.
+    - **Desktop Queue Panel (`RightSidebar`)**: 320px slide-over queue panel with Now Playing highlight card (`#FA243C` tint) and Next Up track list with hover play and remove actions.
+    - **Desktop Lyrics Panel (`DesktopLyricsPanel`)**: 380px slide-over Spicy Lyrics panel with blurred artwork backdrop, smooth active line auto-scrolling and centering, dynamic font sizing and opacity transitions, seek-on-tap, and real-time `SYNC` badge.
+
+- **Musly Wrapped & Year in Review Redesign & Localization**
+  - Completely revamped Musly Wrapped UI with high-end glassmorphic cards (`BackdropFilter`), glowing radial aura meshes, and interactive floating particles.
+  - Added hero centerpiece cards for #1 Top Song with real-time animated equalizer bars (`_EqualizerBars`) and #1 Top Artist with glowing circular avatars.
+  - Added formatted number statistics (e.g. `12,450` mins) and long-press story pause feedback indicator.
+  - Fully localized all user interface texts, story slides (Intro, Minutes, Chronotypes, Genre Galaxy, Top Songs & Countdown, Top Artists, and Personality Archetypes), metrics, badges, and home banners into English, Italian, and all supported languages via `AppLocalizations`.
+
+### Fixed
+
+- **Now Playing Cover Art Alignment & Spacing Balance (Issue #237)**
+  - Grouped the album artwork and the live lyric pill together inside the vertically centered `Expanded` container, ensuring the entire unit is centered symmetrically between the top header buttons and the song title metadata.
+  - Resolved the issue where the space below the cover art was significantly larger than the space above it, and prevented active live lyric pills from pushing the cover art upwards against the top header buttons.
+  - Refined title/artist vertical padding for clean and balanced spacing across all portrait phone screen dimensions.
+
+- **Now Playing Landscape System Status Bar & Cutout Overlap (Issue #238)**
+  - Wrapped Now Playing persistent header (dismiss arrow and three-dot options menu) and top drag handle in `SafeArea(bottom: false)`, completely preventing the Android system status bar (battery icon, clock, notification icons, control panel drag area) and camera cutouts from overlapping the three-dot menu in landscape mode.
+  - Wrapped Queue and Lyrics view bodies in `SafeArea` to ensure consistent landscape safe insets across all pages.
+  - Added responsive `FittedBox` down-scaling for details and playback controls in landscape orientation, preventing vertical overflow across all screen aspect ratios.
+
+- **Library Scrolling Performance & Viewport Virtualization**
+  - Replaced unvirtualized `SliverToBoxAdapter` containing full `Column` / `Wrap` with lazy `SliverList.builder` and `SliverGrid.builder`, eliminating scroll stutter and jank by rendering only visible items.
+  - Added `RepaintBoundary` wrappers to individual library list and grid item tiles to prevent unneeded full-screen repainting while scrolling.
+  - Tuned `CustomScrollView.cacheExtent` to `600.0` with `AlwaysScrollableScrollPhysics` for silky-smooth 60/120 FPS scrolling across both list and grid view modes.
+
+- **UPnP / DLNA & Google Cast Playback Controls & Track Skipping**
+  - Fixed pausing and seeking from the phone when connected to a UPnP / DLNA or Google Cast device by immediately updating local playback and position state and eliminating race-condition jitter. Added automatic fallback to `Stop` when a UPnP renderer does not support the `Pause` SOAP action.
+  - Fixed skipping to next/previous songs from both the phone and the UPnP device:
+    - Bypassed the local `ConcatenatingAudioSource` check when rendering remotely so queue skips stream the new track to the remote renderer.
+    - Implemented `SetNextAVTransportURI` support in `UpnpService` to pre-queue upcoming tracks on UPnP renderers.
+    - Handled track progression when skipped directly from the UPnP renderer (supporting `STOPPED`, `NO_MEDIA_PRESENT`, and renderer automatic `TrackURI` transitions).
+
+- **Live Lyrics Under Artwork Multiline Wrapping**
+  - Removed single-line truncation (`maxLines: 1`, `TextOverflow.ellipsis`) in the live lyric pill under the Now Playing album artwork, allowing long lyric lines to wrap naturally across multiple lines without being cut off by ellipses.
+
+- **Settings ListTile Ink Splash & Material Hierarchy**
+  - Replaced intermediate `Container(decoration: BoxDecoration(...))` with `Material(color: ..., borderRadius: ..., clipBehavior: Clip.antiAlias)` in `SettingsSectionCard` and `ServerSwitcherSheet`, resolving the Flutter framework assertion regarding hidden ink splashes and tile background effects.
+
+- **Now Playing Queue Reordering & Song Options Menu (#236)**
+  - Replaced static `ListView` in `QueueView` with interactive `ReorderableListView.builder` allowing users to drag and drop songs to reorder the upcoming queue.
+  - Connected queue drag-and-drop to `PlayerProvider.reorderQueue()`, properly updating playback order, active playback index, and persistent queue state.
+  - Added dedicated 3-dot options button (`Icons.more_vert_rounded`) and long-press gesture handling on each queue song to open `SongOptionsModal` (add to playlist, play next, view album/artist, download, etc.).
+
+- **UI Theme Color Consistency Across Components**
+  - Standardized UI elements (play buttons, chips, sliders, floating play controls, active indicators, badges, and checkboxes) across the entire app to dynamically follow the user-selected Accent Color / Theme Color instead of hardcoded colors.
+  - Updated `MediaPlayButton`, `MediaFloatingPlayButton`, `SongTile`, `SwipeableSongTile`, `MiniPlayer`, `DesktopPlayerBar`, `CastButton`, `RightSidebar`, `TopResultCard`, `QuickAccessTile`, `LibraryScreen`, `SearchScreen`, `HomeScreen`, `MainScreen`, `ConnectDevicesModal`, `JukeboxScreen`, `RadioScreen`, `PlaylistsScreen`, `DownloadPlaylistStatusScreen`, `PlaylistScreen`, `AlbumScreen`, and `LoginScreen`.
+
+- **Google Cast Playback & Session State Management (#235)**
+  - Fixed an issue on Android where connecting to a Google Cast device immediately stopped playback and prevented tracks from playing on the cast device.
+  - Resolved an infinite reload loop in `PlayerProvider` by properly tracking Cast connection transitions (`_castWasConnected`), preventing position and status ticks from resetting playback.
+  - Added synchronized position and duration streaming, volume control, and natural track completion detection (`GoogleCastMediaIdleReason.finished`) to automatically advance through the queue.
+  - Implemented seamless playback handover passing the current track position (`playPosition`) when connecting to a Cast device.
+  - Improved media loading resilience with enhanced MIME type resolution supporting query parameters (e.g. Subsonic/Navidrome stream URLs) and safe cover art URL validation.
+
 ## [2.0.1] - 2026-08-25
 
 ### Added

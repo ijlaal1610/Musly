@@ -227,7 +227,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get version => 'Version';
 
   @override
-  String get madeBy => 'Made by Ijlaal Akhtar';
+  String get madeBy => 'Made by dddevid';
 
   @override
   String get githubRepository => 'GitHub Repository';
@@ -589,6 +589,16 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get liveSearchSubtitle =>
       'Update results as you type instead of showing a dropdown';
+
+  @override
+  String get homeSection => 'Home';
+
+  @override
+  String get showFavoritePlaylistsOnHome => 'Favorite playlists on Home';
+
+  @override
+  String get showFavoritePlaylistsOnHomeSubtitle =>
+      'Show each favorite playlist as its own row at the top of the Home screen';
 
   @override
   String get categoryMadeForYou => 'Made For You';
@@ -1186,6 +1196,40 @@ class AppLocalizationsNo extends AppLocalizations {
   String get createPlaylist => 'Create playlist';
 
   @override
+  String get importPlaylist => 'Import Playlist';
+
+  @override
+  String get importPlaylistSubtitle =>
+      'Import from Spotify or YouTube Music (no login)';
+
+  @override
+  String get checkForUpdates => 'Check for updates';
+
+  @override
+  String get checkingForUpdates => 'Checking for updates...';
+
+  @override
+  String get appUpToDate => 'Musly is up to date';
+
+  @override
+  String get updateAvailable => 'Update Available';
+
+  @override
+  String get updateNow => 'Update now';
+
+  @override
+  String get downloadingUpdate => 'Downloading update...';
+
+  @override
+  String get openOnGitHub => 'Open on GitHub';
+
+  @override
+  String get skipThisVersion => 'Skip this version';
+
+  @override
+  String get updateDownloaded => 'Download complete. Starting installation...';
+
+  @override
   String get likedSongsSidebar => 'Liked Songs';
 
   @override
@@ -1224,9 +1268,6 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get offlineModeBanner =>
       'Offline Mode – Playing downloaded music only';
-
-  @override
-  String get updateAvailable => 'Update Available';
 
   @override
   String get updateAvailableSubtitle => 'A new version of Musly is available!';
@@ -1631,10 +1672,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get aboutPlatform => 'Platform';
 
   @override
-  String get aboutMadeBy => 'Made by Ijlaal Akhtar';
+  String get aboutMadeBy => 'Made by dddevid';
 
   @override
-  String get aboutGitHub => 'github.com/ijlaal1610';
+  String get aboutGitHub => 'github.com/dddevid';
 
   @override
   String get aboutLinkGitHub => 'GitHub Repository';
@@ -1929,7 +1970,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get muslyWrapped => 'Musly Wrapped';
 
   @override
-  String get wrappedSeasonal => 'Musly Wrapped is Seasonal';
+  String get wrappedSeasonal => 'Musly Playback is Seasonal';
 
   @override
   String get playYourTopSongs => 'Play Your Top Songs';
@@ -1985,6 +2026,93 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get lyricsGlowEffectSubtitle =>
       'Subtle glow effect on currently playing lyric line';
+
+  @override
+  String get lyricsKeepScreenOn => 'Keep Screen On';
+
+  @override
+  String get lyricsKeepScreenOnSubtitle =>
+      'Prevent the screen from turning off while reading lyrics';
+
+  @override
+  String get lyricsTranslation => 'Translate Lyrics';
+
+  @override
+  String get lyricsTranslationSubtitle =>
+      'Display line-by-line translation below original lyrics';
+
+  @override
+  String get lyricsTranslationLanguage => 'Translation Language';
+
+  @override
+  String get translatingLyrics => 'Translating lyrics...';
+
+  @override
+  String get translateLyricsTooltip => 'Toggle lyrics translation';
+
+  @override
+  String get lidarrDiscoverySection => 'LIDARR & MUSIC DISCOVERY';
+
+  @override
+  String get enableLidarr => 'Enable Lidarr Integration';
+
+  @override
+  String get lidarrSubtitle =>
+      'Search, monitor, and dispatch album downloads with your Lidarr instance';
+
+  @override
+  String get lidarrHost => 'Lidarr Server URL';
+
+  @override
+  String get lidarrApiKey => 'Lidarr API Key';
+
+  @override
+  String get lidarrQualityProfile => 'Quality Profile';
+
+  @override
+  String get lidarrRootFolder => 'Root Music Folder';
+
+  @override
+  String get testConnection => 'Test Connection';
+
+  @override
+  String get testingConnection => 'Testing connection...';
+
+  @override
+  String connectionSuccess(String version) {
+    return 'Connected successfully! (v$version)';
+  }
+
+  @override
+  String get connectionFailed => 'Connection failed';
+
+  @override
+  String get discoverSimilar => 'Music Discovery';
+
+  @override
+  String get discoverSimilarSubtitle =>
+      'Discover similar artists and releases via ListenBrainz';
+
+  @override
+  String get searchOnline => 'Online Discovery';
+
+  @override
+  String get sendToLidarr => 'Send to Lidarr';
+
+  @override
+  String get sentToLidarr => 'Added to Lidarr! Starting search...';
+
+  @override
+  String get failedToSendToLidarr => 'Failed to add to Lidarr';
+
+  @override
+  String get similarArtists => 'Similar Artists';
+
+  @override
+  String get recommendedReleases => 'Recommended Releases';
+
+  @override
+  String get noReleasesFound => 'No releases found';
 
   @override
   String get hideWindowTitlebar => 'Hide Window Titlebar / Decorations';
@@ -2142,18 +2270,18 @@ class AppLocalizationsNo extends AppLocalizations {
       'Replay the introductory onboarding experience';
 
   @override
-  String get muslyPlaybackDev => 'Musly Playback (Dev Preview)';
+  String get muslyPlaybackDev => 'Playback Preview (Test Mode)';
 
   @override
   String get muslyPlaybackDevSubtitle =>
-      'Developer test preview of Year-in-Review';
+      'Explore your Year-in-Review preview directly without waiting for November';
 
   @override
   String get muslyPlaybackAnnual => 'Musly Playback';
 
   @override
   String get muslyPlaybackAnnualSubtitle =>
-      'Your annual Year in Review and listening insights';
+      'Your annual Year-in-Review unlocks automatically every year between late November and mid-January.\n\nKeep listening to music to expand your sonic universe!';
 
   @override
   String get sectionAboutSupport => 'SUPPORT';
@@ -2793,4 +2921,368 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get noLyricsFound => 'No lyrics available';
+
+  @override
+  String get dynamicColor => 'Material You (Dynamic Color)';
+
+  @override
+  String get muslyPlayback => 'Musly Playback';
+
+  @override
+  String get synthesizingUniverse => 'Synthesizing your listening universe';
+
+  @override
+  String get getReadyForBeatDrop => 'Get ready for the beat drop...';
+
+  @override
+  String yourYearInSound(int year) {
+    return 'Your $year\nin Sound';
+  }
+
+  @override
+  String get yourYearInSoundSubtitle =>
+      'You explored sonic depths, relived moments, and built memories through music.';
+
+  @override
+  String get yourMusicalChronotype => 'YOUR MUSICAL CHRONOTYPE';
+
+  @override
+  String get genreGalaxy => 'GENRE GALAXY';
+
+  @override
+  String get soundsThatGuidedYou => 'The sounds that guided you';
+
+  @override
+  String get yourMusicalAnchors => 'Your musical anchors';
+
+  @override
+  String get yourListeningPersonality => 'YOUR LISTENING PERSONALITY';
+
+  @override
+  String get yourYearInReviewIsReady => 'Your Year in Review is ready!';
+
+  @override
+  String get chronotypeMidnightWanderer => 'Midnight Wanderer 🌙';
+
+  @override
+  String get chronotypeMidnightWandererDesc =>
+      'Your deepest music moments unfold late at night when the world is quiet.';
+
+  @override
+  String get chronotypeSunriseHarmonizer => 'Sunrise Harmonizer ☀️';
+
+  @override
+  String get chronotypeSunriseHarmonizerDesc =>
+      'You kickstart every morning with rhythm, setting the soundtrack for the entire day.';
+
+  @override
+  String get chronotypeAfternoonFlow => 'Afternoon Flow ⚡';
+
+  @override
+  String get chronotypeAfternoonFlowDesc =>
+      'Midday is your prime listening peak, powering through your momentum with high-energy sound.';
+
+  @override
+  String get chronotypeTwilightLounger => 'Twilight Lounger 🌆';
+
+  @override
+  String get chronotypeTwilightLoungerDesc =>
+      'Evenings are made for unwinding and losing yourself in immersive album journeys.';
+
+  @override
+  String get archetypeLuminary => 'The Luminary';
+
+  @override
+  String get archetypeLuminaryBadge => 'SONIC EXPLORER';
+
+  @override
+  String get archetypeLuminaryDesc =>
+      'You shine light on diverse genres and constantly seek out fresh musical horizons.';
+
+  @override
+  String get archetypeLuminaryTrait1 => 'Eclectic Taste';
+
+  @override
+  String get archetypeLuminaryTrait2 => 'Genre Fluid';
+
+  @override
+  String get archetypeLuminaryTrait3 => 'High Discovery';
+
+  @override
+  String get archetypeDevotee => 'The Devotee';
+
+  @override
+  String get archetypeDevoteeBadge => 'SUPERFAN';
+
+  @override
+  String get archetypeDevoteeDesc =>
+      'When you love an artist or album, you listen on repeat with unmatched dedication.';
+
+  @override
+  String get archetypeDevoteeTrait1 => 'Deep Loyalty';
+
+  @override
+  String get archetypeDevoteeTrait2 => 'Album Listener';
+
+  @override
+  String get archetypeDevoteeTrait3 => 'Emotional Bond';
+
+  @override
+  String get archetypeNightOwl => 'The Night Owl';
+
+  @override
+  String get archetypeNightOwlBadge => 'NOCTURNAL VIBES';
+
+  @override
+  String get archetypeNightOwlDesc =>
+      'Your soul belongs to midnight soundscapes, atmospheric chords, and starry listening sessions.';
+
+  @override
+  String get archetypeNightOwlTrait1 => 'Atmospheric';
+
+  @override
+  String get archetypeNightOwlTrait2 => 'Introspective';
+
+  @override
+  String get archetypeNightOwlTrait3 => 'Late-Night Flow';
+
+  @override
+  String get archetypeSunrise => 'The Sunrise Harmonizer';
+
+  @override
+  String get archetypeSunriseBadge => 'ENERGY CATALYST';
+
+  @override
+  String get archetypeSunriseDesc =>
+      'You wake up the world with high vibrations and let optimistic melodies spark your day.';
+
+  @override
+  String get archetypeSunriseTrait1 => 'Uplifting';
+
+  @override
+  String get archetypeSunriseTrait2 => 'Morning Energy';
+
+  @override
+  String get archetypeSunriseTrait3 => 'Rhythmic Drive';
+
+  @override
+  String get archetypeAlchemist => 'The Sonic Alchemist';
+
+  @override
+  String get archetypeAlchemistBadge => 'VIBE CURATOR';
+
+  @override
+  String get archetypeAlchemistDesc =>
+      'You transmute everyday moments into cinematic experiences with perfectly curated soundtracks.';
+
+  @override
+  String get archetypeAlchemistTrait1 => 'Curator Instinct';
+
+  @override
+  String get archetypeAlchemistTrait2 => 'Cinematic Vibe';
+
+  @override
+  String get archetypeAlchemistTrait3 => 'Mood Master';
+
+  @override
+  String get percentileTop05 => 'Top 0.5% Global Listener';
+
+  @override
+  String get percentileTop1 => 'Top 1% Global Listener';
+
+  @override
+  String get percentileTop5 => 'Top 5% Global Listener';
+
+  @override
+  String get percentileTop10 => 'Top 10% Global Listener';
+
+  @override
+  String get percentileTopAficionado => 'Top Music Aficionado';
+
+  @override
+  String get superfanBadge01 => 'Top 0.1% Superfan';
+
+  @override
+  String get superfanBadge1 => 'Top 1% Fan';
+
+  @override
+  String get superfanBadge5 => 'Top 5% Fan';
+
+  @override
+  String get tabAndroidAuto => 'Android Auto';
+
+  @override
+  String get androidAutoNotSupported =>
+      'Android Auto is not supported on this device.';
+
+  @override
+  String get androidAutoCategories => 'Categories';
+
+  @override
+  String get androidAutoPerformance => 'Performance';
+
+  @override
+  String get androidAutoShowRecent => 'Show Recent';
+
+  @override
+  String get androidAutoShowFavorites => 'Show Favorites';
+
+  @override
+  String get androidAutoShowAlbums => 'Show Albums';
+
+  @override
+  String get androidAutoShowArtists => 'Show Artists';
+
+  @override
+  String get androidAutoShowPlaylists => 'Show Playlists';
+
+  @override
+  String get androidAutoShowGenres => 'Show Genres';
+
+  @override
+  String get androidAutoShowRadio => 'Show Radio';
+
+  @override
+  String get androidAutoShowDownloads => 'Show Downloads';
+
+  @override
+  String get androidAutoMaxItems => 'Item Limit';
+
+  @override
+  String get androidAutoMaxItemsDesc =>
+      'Maximum number of items to load per category';
+
+  @override
+  String get androidAutoNowPlaying => 'Now Playing';
+
+  @override
+  String get androidAutoRecent => 'Recent';
+
+  @override
+  String get androidAutoFavorites => 'Favorites';
+
+  @override
+  String get androidAutoAlbums => 'Albums';
+
+  @override
+  String get androidAutoArtists => 'Artists';
+
+  @override
+  String get androidAutoPlaylists => 'Playlists';
+
+  @override
+  String get androidAutoGenres => 'Genres';
+
+  @override
+  String get androidAutoRadio => 'Radio';
+
+  @override
+  String get androidAutoDownloads => 'Downloads';
+
+  @override
+  String get androidAutoShuffle => 'Shuffle';
+
+  @override
+  String get androidAutoQueue => 'Queue';
+
+  @override
+  String get androidAutoEmptyFavorites => 'No favorite songs';
+
+  @override
+  String get androidAutoEmptyRadio => 'No radio stations configured';
+
+  @override
+  String get androidAutoEmptyDownloads => 'No downloaded songs';
+
+  @override
+  String get androidAutoLoading => 'Loading…';
+
+  @override
+  String get androidAutoOnlineStream => 'Online Stream';
+
+  @override
+  String get androidAutoServerSection => 'Server';
+
+  @override
+  String get androidAutoDefaultServer => 'Default Server';
+
+  @override
+  String get androidAutoDefaultServerDesc =>
+      'Select which server to use when you start Android Auto';
+
+  @override
+  String get androidAutoUseActiveServer => 'Use app\'s active server';
+
+  @override
+  String get desktopOverlaySection => 'Desktop Overlay';
+
+  @override
+  String get spotverlayTitle => 'Spotverlay';
+
+  @override
+  String get spotverlayDescription =>
+      'If you want a beautiful and lightweight \"Made for Musly\" overlay, you can use Spotverlay (https://github.com/dddevid/Spotverlay)';
+
+  @override
+  String get removeFromQueue => 'Remove from queue';
+
+  @override
+  String get generateMoreSongs => 'Generate more songs';
+
+  @override
+  String get generatingSimilarSongs => 'Finding similar songs…';
+
+  @override
+  String similarSongsAdded(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count similar songs added to queue',
+      one: '1 similar song added to queue',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get noSimilarSongsFound => 'No similar songs found';
+
+  @override
+  String get downloadQuality => 'Download Quality';
+
+  @override
+  String get downloadQualitySubtitle => 'Audio quality for downloaded songs';
+
+  @override
+  String get visualizerSection => 'Music Visualizer';
+
+  @override
+  String get visualizerEnable => 'Music Visualizer';
+
+  @override
+  String get visualizerEnableSubtitle =>
+      'Show real-time audio visualization in Now Playing';
+
+  @override
+  String get visualizerStyle => 'Visualizer Style';
+
+  @override
+  String get visualizerStyleBars => 'Spectrum Bars';
+
+  @override
+  String get visualizerStyleWave => 'Waveform';
+
+  @override
+  String get visualizerStyleCircle => 'Radial Ring';
+
+  @override
+  String get visualizerColorMode => 'Visualizer Colors';
+
+  @override
+  String get visualizerColorAccent => 'Accent Color';
+
+  @override
+  String get visualizerColorArtwork => 'Album Artwork Palette';
+
+  @override
+  String get visualizerColorRainbow => 'Rainbow Spectrum';
 }

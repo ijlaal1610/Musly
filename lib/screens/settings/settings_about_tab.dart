@@ -8,12 +8,15 @@ import 'package:musly/services/analytics_service.dart';
 import 'package:musly/widgets/dialogs/support_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:musly/widgets/settings/settings_section_card.dart';
+import 'package:musly/widgets/settings/settings_list_tile.dart';
 import 'package:musly/utils/context_extensions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:musly/screens/onboarding/onboarding_screen.dart';
 import 'package:musly/screens/wrapped/wrapped_screen.dart';
 import 'package:musly/services/wrapped_service.dart';
+import 'package:musly/services/update_service.dart';
+import 'package:musly/widgets/dialogs/update_dialog.dart';
 
 class SettingsAboutTab extends StatefulWidget {
   const SettingsAboutTab({super.key});
@@ -26,6 +29,7 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
   bool _hasRated = false;
   int _versionTapCount = 0;
   bool _devWrappedUnlocked = false;
+  bool _isCheckingUpdates = false;
 
   bool get _isDesktop =>
       !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
@@ -56,7 +60,7 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
               icon: CupertinoIcons.info,
               iconColor: Theme.of(context).colorScheme.primary,
               title: AppLocalizations.of(context)!.aboutVersion,
-              subtitle: '2.0.1',
+              subtitle: UpdateService.currentVersion,
               onTap: _onVersionTapped,
             ),
             _buildDivider(context),
@@ -66,6 +70,24 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
               iconColor: const Color(0xFF007AFF),
               title: AppLocalizations.of(context)!.aboutPlatform,
               subtitle: Theme.of(context).platform.name.toUpperCase(),
+            ),
+            _buildDivider(context),
+            _buildActionTile(
+              context,
+              icon: CupertinoIcons.arrow_2_circlepath,
+              iconColor: const Color(0xFF34C759),
+              title: AppLocalizations.of(context)!.checkForUpdates,
+              subtitle: _isCheckingUpdates
+                  ? AppLocalizations.of(context)!.checkingForUpdates
+                  : null,
+              trailing: _isCheckingUpdates
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : null,
+              onTap: _isCheckingUpdates ? null : _checkForUpdatesManual,
             ),
           ],
         ),
@@ -82,21 +104,22 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
               context,
               icon: Icons.code_rounded,
               title: AppLocalizations.of(context)!.aboutLinkGitHub,
-              url: 'https://github.com/ijlaal1610/musly',
+              url: 'https://github.com/ijlaal1610/Musly',
             ),
             _buildDivider(context),
             _buildLinkTile(
               context,
               icon: CupertinoIcons.doc_text,
               title: AppLocalizations.of(context)!.aboutLinkChangelog,
-              url: 'https://github.com/ijlaal1610/musly/releases/tag/v2.0.1',
+              url:
+                  'https://github.com/ijlaal1610/Musly/releases/tag/v${UpdateService.currentVersion}',
             ),
             _buildDivider(context),
             _buildLinkTile(
               context,
               icon: CupertinoIcons.exclamationmark_bubble,
               title: AppLocalizations.of(context)!.aboutLinkReportIssue,
-              url: 'https://github.com/ijlaal1610/musly/issues/new',
+              url: 'https://github.com/ijlaal1610/Musly/issues/new',
             ),
             _buildDivider(context),
             _buildLinkTile(
@@ -105,6 +128,16 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
               title: AppLocalizations.of(context)!.aboutLinkDiscord,
               url: 'https://discord.gg/k9FqpbT65M',
             ),
+            if (_isDesktop) ...[
+              _buildDivider(context),
+              _buildLinkTile(
+                context,
+                icon: CupertinoIcons.layers_alt_fill,
+                title: AppLocalizations.of(context)!.spotverlayTitle,
+                subtitle: AppLocalizations.of(context)!.spotverlayDescription,
+                url: 'https://github.com/ijlaal1610/Spotverlay',
+              ),
+            ],
             _buildDivider(context),
             _buildActionTile(
               context,
@@ -120,7 +153,9 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
                 );
               },
             ),
-            if (!_isDesktop && (WrappedService.isWrappedSeason() || (kDebugMode && _devWrappedUnlocked))) ...[
+            if (!_isDesktop &&
+                (WrappedService.isWrappedSeason() ||
+                    (kDebugMode && _devWrappedUnlocked))) ...[
               _buildDivider(context),
               _buildActionTile(
                 context,
@@ -177,7 +212,6 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
     );
   }
 
-
   Widget _buildDivider(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(left: 56),
@@ -196,8 +230,7 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
     required String subtitle,
     VoidCallback? onTap,
   }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    return SettingsListTile(
       leading: Container(
         width: 32,
         height: 32,
@@ -207,7 +240,7 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
         ),
         child: Icon(icon, color: iconColor, size: 18),
       ),
-      title: Text(title, style: const TextStyle(fontSize: 16)),
+      title: title,
       trailing: Text(
         subtitle,
         style: TextStyle(
@@ -251,7 +284,8 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
         SnackBar(
           content: Row(
             children: [
-              const Icon(CupertinoIcons.sparkles, color: Colors.white, size: 18),
+              const Icon(CupertinoIcons.sparkles,
+                  color: Colors.white, size: 18),
               const SizedBox(width: 8),
               Text(l10n.devPlaybackUnlocked),
             ],
@@ -265,8 +299,7 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
   }
 
   Widget _buildDeveloperInfo(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    return SettingsListTile(
       leading: Container(
         width: 32,
         height: 32,
@@ -278,14 +311,8 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
         ),
         child: const Icon(Icons.code_rounded, color: Colors.white, size: 18),
       ),
-      title: Text(
-        AppLocalizations.of(context)!.aboutMadeBy,
-        style: const TextStyle(fontSize: 16),
-      ),
-      subtitle: Text(
-        AppLocalizations.of(context)!.aboutGitHub,
-        style: const TextStyle(fontSize: 13),
-      ),
+      title: AppLocalizations.of(context)!.aboutMadeBy,
+      subtitle: AppLocalizations.of(context)!.aboutGitHub,
       trailing: const Icon(Icons.open_in_new_rounded, size: 18),
       onTap: () => _openUrl('https://github.com/ijlaal1610'),
     );
@@ -295,10 +322,10 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
     BuildContext context, {
     required IconData icon,
     required String title,
+    String? subtitle,
     required String url,
   }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    return SettingsListTile(
       leading: Container(
         width: 32,
         height: 32,
@@ -312,7 +339,8 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
           size: 18,
         ),
       ),
-      title: Text(title, style: const TextStyle(fontSize: 16)),
+      title: title,
+      subtitle: subtitle,
       trailing: Icon(
         Icons.open_in_new_rounded,
         size: 18,
@@ -424,11 +452,11 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
     required IconData icon,
     required Color iconColor,
     required String title,
-    required String subtitle,
+    String? subtitle,
+    Widget? trailing,
     VoidCallback? onTap,
   }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    return SettingsListTile(
       leading: Container(
         width: 32,
         height: 32,
@@ -440,26 +468,31 @@ class _SettingsAboutTabState extends State<SettingsAboutTab> {
         ),
         child: Icon(icon, color: Colors.white, size: 18),
       ),
-      title: Text(title, style: const TextStyle(fontSize: 16)),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(
-          fontSize: 12,
-          color: context.isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
-        ),
-      ),
-      trailing: onTap != null
-          ? Icon(
-              CupertinoIcons.chevron_forward,
-              size: 18,
-              color: context.isDark
-                  ? AppTheme.darkSecondaryText
-                  : AppTheme.lightSecondaryText,
-            )
-          : null,
+      title: title,
+      subtitle: subtitle,
+      trailing: trailing ??
+          (onTap != null
+              ? Icon(
+                  CupertinoIcons.chevron_forward,
+                  size: 18,
+                  color: context.isDark
+                      ? AppTheme.darkSecondaryText
+                      : AppTheme.lightSecondaryText,
+                )
+              : null),
       onTap: onTap,
     );
+  }
+
+  Future<void> _checkForUpdatesManual() async {
+    if (_isCheckingUpdates) return;
+    setState(() => _isCheckingUpdates = true);
+    try {
+      await UpdateDialog.checkAndShow(context, manual: true);
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckingUpdates = false);
+      }
+    }
   }
 }

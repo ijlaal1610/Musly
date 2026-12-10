@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:musly/l10n/app_localizations.dart';
+import 'package:musly/providers/player_provider.dart';
 import 'package:musly/services/cast_service.dart';
 import 'package:musly/services/upnp_service.dart';
 import 'package:musly/theme/app_theme.dart';
@@ -37,11 +38,11 @@ class CastButton extends StatelessWidget {
 
     if (castState == CastState.connected) {
       icon = Icons.cast_connected;
-      color = const Color(0xFF1DB954);
+      color = Theme.of(context).colorScheme.primary;
       tooltip = 'Cast: Connected';
     } else if (upnpConnected) {
       icon = Icons.speaker_group;
-      color = const Color(0xFF1DB954);
+      color = Theme.of(context).colorScheme.primary;
       tooltip =
           'DLNA: ${context.read<UpnpService>().connectedDevice?.friendlyName ?? "device"}';
     } else {
@@ -82,7 +83,8 @@ class CastButton extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            Icon(Icons.cast_connected, color: Theme.of(context).colorScheme.primary, size: 28),
+            Icon(Icons.cast_connected,
+                color: Theme.of(context).colorScheme.primary, size: 28),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -121,7 +123,8 @@ class CastButton extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    if (castService.mediaState.imageUrl != null && castService.mediaState.imageUrl!.isNotEmpty)
+                    if (castService.mediaState.imageUrl != null &&
+                        castService.mediaState.imageUrl!.isNotEmpty)
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
                         child: CachedNetworkImage(
@@ -186,8 +189,8 @@ class CastButton extends StatelessWidget {
                     cs.mediaState.volume == 0
                         ? Icons.volume_off
                         : cs.mediaState.volume < 0.5
-                        ? Icons.volume_down
-                        : Icons.volume_up,
+                            ? Icons.volume_down
+                            : Icons.volume_up,
                     color: Theme.of(context).colorScheme.primary,
                   ),
                   Expanded(
@@ -222,7 +225,7 @@ class CastButton extends StatelessWidget {
               color: Color(0xFFFF3B30),
             ),
             label: Text(
-              AppLocalizations.of(context)!.close, // Use close instead of disconnect for simplicity since 'disconnect' is missing
+              AppLocalizations.of(context)!.close,
               style: const TextStyle(color: Color(0xFFFF3B30)),
             ),
           ),
@@ -306,7 +309,6 @@ class CastButton extends StatelessWidget {
             Consumer<UpnpService>(
               builder: (context, us, _) {
                 if (us.volume < 0) {
-                  
                   return Text(
                     'Playback is being sent to this DLNA device. '
                     'Use Musly\'s player controls to manage playback.',
@@ -325,14 +327,19 @@ class CastButton extends StatelessWidget {
                       us.volume == 0
                           ? Icons.volume_off
                           : us.volume < 50
-                          ? Icons.volume_down
-                          : Icons.volume_up,
+                              ? Icons.volume_down
+                              : Icons.volume_up,
                       color: Theme.of(context).colorScheme.primary,
                     ),
                     Expanded(
+                      // Through PlayerProvider, like the other sliders and
+                      // the volume keys, so drags are coalesced instead of
+                      // racing each other and the keys.
                       child: Slider(
-                        value: (us.volume / 100.0).clamp(0.0, 1.0),
-                        onChanged: (v) => us.setVolume((v * 100).round()),
+                        value: context
+                            .select<PlayerProvider, double>((p) => p.volume),
+                        onChanged: (v) =>
+                            context.read<PlayerProvider>().setVolume(v),
                         activeColor: Theme.of(context).colorScheme.primary,
                       ),
                     ),
@@ -381,9 +388,8 @@ class CastButton extends StatelessWidget {
         Icon(
           icon,
           size: 16,
-          color: isDark
-              ? AppTheme.darkSecondaryText
-              : AppTheme.lightSecondaryText,
+          color:
+              isDark ? AppTheme.darkSecondaryText : AppTheme.lightSecondaryText,
         ),
         const SizedBox(width: 8),
         Expanded(

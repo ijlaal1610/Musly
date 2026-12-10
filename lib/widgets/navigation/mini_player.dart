@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter/cupertino.dart' hide RepeatMode;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
@@ -15,7 +16,7 @@ import 'package:musly/utils/screen_helper.dart';
 import 'package:musly/services/subsonic_service.dart';
 import 'package:musly/widgets/common/album_artwork.dart';
 import 'package:musly/screens/player/now_playing_screen.dart';
-// import 'package:musly/services/musly_connect_service.dart';
+import 'package:musly/widgets/modals/song_options_modal.dart';
 
 class MiniPlayer extends StatelessWidget {
   final VoidCallback? onTap;
@@ -26,7 +27,7 @@ class MiniPlayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDesktop =
         !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-    if (isDesktop) return const SizedBox.shrink();
+    if (isDesktop && ScreenHelper.isDesktop(context)) return const SizedBox.shrink();
 
     return Selector<PlayerProvider, (Song?, RadioStation?, bool)>(
       selector: (_, p) =>
@@ -40,12 +41,15 @@ class MiniPlayer extends StatelessWidget {
             return;
           }
           if (currentSong != null) {
-            final subsonic = Provider.of<SubsonicService>(context, listen: false);
-            final coverUrl = currentSong.coverArt != null ? subsonic.getCoverArtUrl(currentSong.coverArt, size: 600) : null;
+            final subsonic =
+                Provider.of<SubsonicService>(context, listen: false);
+            final coverUrl = currentSong.coverArt != null
+                ? subsonic.getCoverArtUrl(currentSong.coverArt, size: 800)
+                : null;
             final imageProvider = (coverUrl != null && coverUrl.isNotEmpty)
                 ? CachedNetworkImageProvider(coverUrl) as ImageProvider
                 : const AssetImage('assets/logo.png') as ImageProvider;
-            final topPadding = MediaQuery.of(context).padding.top;    
+            final topPadding = MediaQuery.of(context).padding.top;
 
             showModalBottomSheet(
               context: context,
@@ -58,8 +62,11 @@ class MiniPlayer extends StatelessWidget {
                 image: imageProvider,
                 title: currentSong.title,
                 artist: (currentSong.artistParticipants?.isNotEmpty == true
-                    ? currentSong.artistParticipants!.map((a) => a.name).join(', ')
-                    : currentSong.artist) ?? '',
+                        ? currentSong.artistParticipants!
+                            .map((a) => a.name)
+                            .join(', ')
+                        : currentSong.artist) ??
+                    '',
                 heroTag: 'cover_${currentSong.id}',
                 song: currentSong,
               ),
@@ -84,8 +91,7 @@ class MiniPlayer extends StatelessWidget {
           coverArt = null;
         } else if (currentSong != null) {
           title = currentSong.title;
-          subtitle =
-              currentSong.artistParticipants != null &&
+          subtitle = currentSong.artistParticipants != null &&
                   currentSong.artistParticipants!.isNotEmpty
               ? currentSong.artistParticipants!.map((a) => a.name).join(', ')
               : (currentSong.artist != null
@@ -121,31 +127,41 @@ class MiniPlayer extends StatelessWidget {
               ),
               child: GestureDetector(
                 onTap: handleTap,
-                child: Container(
-                  height: 64,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xF01C1C1E)
-                        : const Color(0xF5FFFFFF),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.14)
-                          : Colors.black.withValues(alpha: 0.08),
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned.fill(child: row),
-                      const Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: _MiniPlayerProgressBar(borderRadius: 22, isGlass: true),
+                onLongPress: currentSong != null
+                    ? () => SongOptionsModal.show(context, currentSong)
+                    : null,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                    child: Container(
+                      height: 64,
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xB81C1C1E)
+                            : const Color(0xD0FFFFFF),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.15)
+                              : Colors.black.withValues(alpha: 0.08),
+                          width: 0.8,
+                        ),
                       ),
-                    ],
+                      child: Stack(
+                        children: [
+                          Positioned.fill(child: row),
+                          const Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: _MiniPlayerProgressBar(
+                                borderRadius: 22, isGlass: true),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -156,6 +172,9 @@ class MiniPlayer extends StatelessWidget {
         return RepaintBoundary(
           child: GestureDetector(
             onTap: handleTap,
+            onLongPress: currentSong != null
+                ? () => SongOptionsModal.show(context, currentSong)
+                : null,
             child: Container(
               height: 64,
               decoration: BoxDecoration(
@@ -164,9 +183,8 @@ class MiniPlayer extends StatelessWidget {
                     : Colors.white.withValues(alpha: 0.95),
                 border: Border(
                   top: BorderSide(
-                    color: isDark
-                        ? AppTheme.darkDivider
-                        : AppTheme.lightDivider,
+                    color:
+                        isDark ? AppTheme.darkDivider : AppTheme.lightDivider,
                     width: 0.5,
                   ),
                 ),
@@ -178,7 +196,8 @@ class MiniPlayer extends StatelessWidget {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: _MiniPlayerProgressBar(borderRadius: 0, isGlass: false),
+                    child:
+                        _MiniPlayerProgressBar(borderRadius: 0, isGlass: false),
                   ),
                 ],
               ),
@@ -190,7 +209,6 @@ class MiniPlayer extends StatelessWidget {
   }
 }
 
-/// Smooth, high-precision progress bar for the mini player.
 class _MiniPlayerProgressBar extends StatelessWidget {
   final double borderRadius;
   final bool isGlass;
@@ -206,44 +224,69 @@ class _MiniPlayerProgressBar extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
 
-    return Selector<PlayerProvider, (double, bool)>(
-      selector: (_, p) => (p.progress, p.isPlayingRadio),
+    return Selector<PlayerProvider, (Duration, int?, bool)>(
+      selector: (_, p) =>
+          (p.duration, p.currentSong?.duration, p.isPlayingRadio),
       builder: (context, data, _) {
-        final (progress, isRadio) = data;
+        final (duration, songDurationSec, isRadio) = data;
         if (isRadio) return const SizedBox.shrink();
 
-        final cleanProgress = progress.isNaN || progress.isInfinite
-            ? 0.0
-            : progress.clamp(0.0, 1.0);
-
         final trackColor = isDark
-            ? (isGlass ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.12))
-            : (isGlass ? Colors.black.withValues(alpha: 0.06) : Colors.black.withValues(alpha: 0.08));
+            ? (isGlass
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.white.withValues(alpha: 0.12))
+            : (isGlass
+                ? Colors.black.withValues(alpha: 0.06)
+                : Colors.black.withValues(alpha: 0.08));
 
-        return ClipRRect(
-          borderRadius: BorderRadius.vertical(bottom: Radius.circular(borderRadius)),
-          child: Container(
-            height: 2.5,
-            width: double.infinity,
-            color: trackColor,
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: cleanProgress,
+        final totalMs = duration.inMilliseconds > 0
+            ? duration.inMilliseconds
+            : (songDurationSec != null && songDurationSec > 0
+                ? songDurationSec * 1000
+                : 0);
+
+        final playerProvider = context.read<PlayerProvider>();
+
+        return StreamBuilder<Duration>(
+          stream: playerProvider.positionStream,
+          initialData: playerProvider.position,
+          builder: (context, snapshot) {
+            final position = snapshot.data ?? playerProvider.position;
+            final progress = totalMs > 0
+                ? (position.inMilliseconds / totalMs).clamp(0.0, 1.0)
+                : 0.0;
+            final cleanProgress = progress.isNaN || progress.isInfinite
+                ? 0.0
+                : progress.clamp(0.0, 1.0);
+
+            return ClipRRect(
+              borderRadius:
+                  BorderRadius.vertical(bottom: Radius.circular(borderRadius)),
               child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      primary,
-                      primary.withValues(alpha: 0.85),
-                    ],
+                height: 2.5,
+                width: double.infinity,
+                color: trackColor,
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: cleanProgress,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          primary,
+                          primary.withValues(alpha: 0.85),
+                        ],
+                      ),
+                      borderRadius: cleanProgress >= 0.98
+                          ? BorderRadius.vertical(
+                              bottom: Radius.circular(borderRadius))
+                          : BorderRadius.zero,
+                    ),
                   ),
-                  borderRadius: cleanProgress >= 0.98
-                      ? BorderRadius.vertical(bottom: Radius.circular(borderRadius))
-                      : BorderRadius.zero,
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -282,7 +325,13 @@ class _MiniPlayerRow extends StatelessWidget {
                 ),
                 borderRadius: BorderRadius.circular(6),
               ),
-              child: const Icon(Icons.radio, color: Colors.white, size: 24),
+              child: Icon(
+                ScreenHelper.isApple(context)
+                    ? CupertinoIcons.antenna_radiowaves_left_right
+                    : Icons.radio_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
             )
           else
             AlbumArtwork(coverArt: coverArt, size: 44, borderRadius: 6),
@@ -303,42 +352,6 @@ class _MiniPlayerRow extends StatelessWidget {
                 if (subtitle != null)
                   Row(
                     children: [
-                      /*
-                      Consumer<MuslyConnectService>(
-                        builder: (context, connect, _) {
-                          if (!connect.isControllingRemoteDevice) return const SizedBox.shrink();
-                          return Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            margin: const EdgeInsets.only(right: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1DB954).withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: const Color(0xFF1DB954).withValues(alpha: 0.4), width: 0.8),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.devices_rounded, size: 10, color: Color(0xFF1DB954)),
-                                const SizedBox(width: 3),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 80),
-                                  child: Text(
-                                    connect.activeRemoteDevice?.name ?? 'Connected',
-                                    style: const TextStyle(
-                                      color: Color(0xFF1DB954),
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                      */
                       if (isPlayingRadio) ...[
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -387,6 +400,7 @@ class _MiniPlayerControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isApple = ScreenHelper.isApple(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final color = isDark ? Colors.white : Colors.black;
 
@@ -404,7 +418,8 @@ class _MiniPlayerControls extends StatelessWidget {
               valueListenable: playerUiSettings.showMiniPlayerRepeatNotifier,
               builder: (context, showRepeat, _) {
                 return ValueListenableBuilder<bool>(
-                  valueListenable: playerUiSettings.showMiniPlayerShuffleNotifier,
+                  valueListenable:
+                      playerUiSettings.showMiniPlayerShuffleNotifier,
                   builder: (context, showShuffle, _) {
                     return Row(
                       mainAxisSize: MainAxisSize.min,
@@ -416,16 +431,25 @@ class _MiniPlayerControls extends StatelessWidget {
                               return IconButton(
                                 onPressed: provider.toggleFavorite,
                                 padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                constraints: const BoxConstraints(
+                                    minWidth: 44, minHeight: 44),
                                 icon: Icon(
-                                  isStarred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                  size: ScreenHelper.miniPlayerIconSize(context),
+                                  isStarred
+                                      ? (isApple
+                                          ? CupertinoIcons.heart_fill
+                                          : Icons.favorite_rounded)
+                                      : (isApple
+                                          ? CupertinoIcons.heart
+                                          : Icons.favorite_border_rounded),
+                                  size:
+                                      ScreenHelper.miniPlayerIconSize(context),
                                 ),
-                                color: isStarred ? AppTheme.brandRed : color,
+                                color: isStarred
+                                    ? Theme.of(context).colorScheme.primary
+                                    : color,
                               );
                             },
                           ),
-
                         if (showShuffle && !isRadio)
                           Selector<PlayerProvider, bool>(
                             selector: (_, p) => p.shuffleEnabled,
@@ -433,27 +457,38 @@ class _MiniPlayerControls extends StatelessWidget {
                               return IconButton(
                                 onPressed: provider.toggleShuffle,
                                 padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                constraints: const BoxConstraints(
+                                    minWidth: 44, minHeight: 44),
                                 icon: Icon(
-                                  CupertinoIcons.shuffle,
-                                  size: ScreenHelper.miniPlayerIconSize(context),
+                                  isApple
+                                      ? CupertinoIcons.shuffle
+                                      : Icons.shuffle_rounded,
+                                  size:
+                                      ScreenHelper.miniPlayerIconSize(context),
                                 ),
-                                color: shuffleEnabled ? Theme.of(context).colorScheme.primary : color,
+                                color: shuffleEnabled
+                                    ? Theme.of(context).colorScheme.primary
+                                    : color,
                               );
                             },
                           ),
-
                         IconButton(
                           onPressed: provider.togglePlayPause,
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                          constraints:
+                              const BoxConstraints(minWidth: 44, minHeight: 44),
                           icon: Icon(
-                            isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                            isPlaying
+                                ? (isApple
+                                    ? CupertinoIcons.pause_fill
+                                    : Icons.pause_rounded)
+                                : (isApple
+                                    ? CupertinoIcons.play_fill
+                                    : Icons.play_arrow_rounded),
                             size: ScreenHelper.miniPlayerPlayIconSize(context),
                           ),
                           color: color,
                         ),
-
                         if (showRepeat && !isRadio)
                           Selector<PlayerProvider, RepeatMode>(
                             selector: (_, p) => p.repeatMode,
@@ -461,26 +496,40 @@ class _MiniPlayerControls extends StatelessWidget {
                               IconData icon;
                               bool active = repeatMode != RepeatMode.off;
                               if (repeatMode == RepeatMode.one) {
-                                icon = CupertinoIcons.repeat_1;
+                                icon = isApple
+                                    ? CupertinoIcons.repeat_1
+                                    : Icons.repeat_one_rounded;
                               } else {
-                                icon = CupertinoIcons.repeat;
+                                icon = isApple
+                                    ? CupertinoIcons.repeat
+                                    : Icons.repeat_rounded;
                               }
                               return IconButton(
                                 onPressed: provider.toggleRepeat,
                                 padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                icon: Icon(icon, size: ScreenHelper.miniPlayerIconSize(context)),
-                                color: active ? Theme.of(context).colorScheme.primary : color,
+                                constraints: const BoxConstraints(
+                                    minWidth: 44, minHeight: 44),
+                                icon: Icon(icon,
+                                    size: ScreenHelper.miniPlayerIconSize(
+                                        context)),
+                                color: active
+                                    ? Theme.of(context).colorScheme.primary
+                                    : color,
                               );
                             },
                           ),
-
                         if (!isRadio)
                           IconButton(
                             onPressed: hasNext ? provider.skipNext : null,
                             padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                            icon: Icon(Icons.skip_next_rounded, size: ScreenHelper.miniPlayerSkipIconSize(context)),
+                            constraints: const BoxConstraints(
+                                minWidth: 44, minHeight: 44),
+                            icon: Icon(
+                                isApple
+                                    ? CupertinoIcons.forward_fill
+                                    : Icons.skip_next_rounded,
+                                size: ScreenHelper.miniPlayerSkipIconSize(
+                                    context)),
                             color: color,
                           ),
                       ],

@@ -12,7 +12,8 @@ class BlurredGradientBackground extends StatefulWidget {
   });
 
   @override
-  State<BlurredGradientBackground> createState() => _BlurredGradientBackgroundState();
+  State<BlurredGradientBackground> createState() =>
+      _BlurredGradientBackgroundState();
 }
 
 class _BlurredGradientBackgroundState extends State<BlurredGradientBackground>
@@ -27,7 +28,7 @@ class _BlurredGradientBackgroundState extends State<BlurredGradientBackground>
       vsync: this,
       duration: const Duration(seconds: 10),
     )..repeat(reverse: true);
-    
+
     _animation = CurvedAnimation(
       parent: _controller,
       curve: Curves.easeInOut,
@@ -42,81 +43,96 @@ class _BlurredGradientBackgroundState extends State<BlurredGradientBackground>
 
   @override
   Widget build(BuildContext context) {
-    // If no colors provided, use a default dark fallback
-    final safeColors = widget.colors.isNotEmpty 
-      ? widget.colors 
-      : [const Color(0xFF1E1E1E), const Color(0xFF2C2C2C), const Color(0xFF1A1A1A)];
-      
-    // Ensure we have at least 3 colors for the blobs
+    final safeColors = widget.colors.isNotEmpty
+        ? widget.colors
+        : [
+            const Color(0xFF1E1E1E),
+            const Color(0xFF2C2C2C),
+            const Color(0xFF1A1A1A)
+          ];
+
     while (safeColors.length < 3) {
       safeColors.add(safeColors.last.withValues(alpha: 0.8));
     }
 
+    final size = MediaQuery.of(context).size;
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+
     return Stack(
       children: [
-        // Base dark background
         Container(color: Colors.black),
-        
-        // Animated blobs
         RepaintBoundary(
           child: AnimatedBuilder(
             animation: _animation,
             builder: (context, child) {
-              final value = _animation.value;
+              final value = reduceMotion ? 0.5 : _animation.value;
               return Stack(
                 children: [
-                  // Blob 1 (Top Left moving towards Bottom Right)
                   Positioned(
-                    top: -100 + (100 * value),
-                    left: -100 + (50 * math.sin(value * math.pi)),
+                    top: -100,
+                    left: -100,
                     width: 400,
                     height: 400,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            safeColors[0].withValues(alpha: 0.8),
-                            safeColors[0].withValues(alpha: 0.0),
-                          ],
+                    child: Transform.translate(
+                      offset: Offset(
+                        50 * math.sin(value * math.pi),
+                        100 * value,
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              safeColors[0].withValues(alpha: 0.8),
+                              safeColors[0].withValues(alpha: 0.0),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  
-                  // Blob 2 (Bottom Right moving towards Top Left)
                   Positioned(
-                    bottom: -150 + (100 * (1 - value)),
-                    right: -100 + (80 * math.cos(value * math.pi)),
+                    bottom: -150,
+                    right: -100,
                     width: 500,
                     height: 500,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            safeColors[1].withValues(alpha: 0.8),
-                            safeColors[1].withValues(alpha: 0.0),
-                          ],
+                    child: Transform.translate(
+                      offset: Offset(
+                        80 * math.cos(value * math.pi),
+                        -(100 * (1 - value)),
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              safeColors[1].withValues(alpha: 0.8),
+                              safeColors[1].withValues(alpha: 0.0),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  
-                  // Blob 3 (Center moving around)
                   Positioned(
-                    top: MediaQuery.of(context).size.height / 2 - 200 + (150 * math.sin(value * math.pi * 2)),
-                    left: MediaQuery.of(context).size.width / 2 - 200 + (100 * math.cos(value * math.pi * 2)),
+                    top: size.height / 2 - 200,
+                    left: size.width / 2 - 200,
                     width: 400,
                     height: 400,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            safeColors[2].withValues(alpha: 0.7),
-                            safeColors[2].withValues(alpha: 0.0),
-                          ],
+                    child: Transform.translate(
+                      offset: Offset(
+                        100 * math.cos(value * math.pi * 2),
+                        150 * math.sin(value * math.pi * 2),
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              safeColors[2].withValues(alpha: 0.7),
+                              safeColors[2].withValues(alpha: 0.0),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -126,16 +142,11 @@ class _BlurredGradientBackgroundState extends State<BlurredGradientBackground>
             },
           ),
         ),
-
-        // Dark overlay for text contrast and to blend the colors better
         Positioned.fill(
           child: Container(
             color: Colors.black.withValues(alpha: 0.35),
           ),
         ),
-
-        // The actual content (Now Playing or Lyrics)
-        // Using RepaintBoundary prevents the content from repainting every frame of the background animation
         RepaintBoundary(
           child: widget.child,
         ),

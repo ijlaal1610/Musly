@@ -4,7 +4,7 @@
 ; Version (passed via /DMUSLY_VERSION=x.x.x from CI, or fallback)
 
 !ifndef MUSLY_VERSION
-  !define MUSLY_VERSION "2.0.1"
+  !define MUSLY_VERSION "2.0.3"
 !endif
 
 ;--------------------------------
@@ -104,11 +104,11 @@ Section "Musly" SecMain
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musly" \
                    "DisplayIcon" "$INSTDIR\musly.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musly" \
-                   "Publisher" "dddevid"
+                   "Publisher" "Ijlaal Akhtar"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musly" \
-                   "DisplayVersion" "2.0.1"
+                   "DisplayVersion" "2.0.3"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musly" \
-                   "URLInfoAbout" "https://github.com/ijlaal1610/musly"
+                   "URLInfoAbout" "https://github.com/ijlaal1610/Musly"
   
   ; Calculate and write size
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2

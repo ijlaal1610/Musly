@@ -9,7 +9,9 @@ import 'settings_server_tab.dart';
 import 'settings_display_tab.dart';
 import 'settings_about_tab.dart';
 import 'settings_support_tab.dart';
+import 'settings_android_auto_tab.dart';
 import 'package:musly/theme/app_theme.dart';
+import 'package:musly/widgets/dialogs/update_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -33,7 +35,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: 7, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) {
         setState(() {
@@ -52,34 +54,45 @@ class _SettingsScreenState extends State<SettingsScreen>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    
+
     final tabs = [
       (icon: CupertinoIcons.play_circle, text: l10n.tabPlayback),
       (icon: CupertinoIcons.folder, text: l10n.tabStorage),
       (icon: CupertinoIcons.cloud, text: l10n.tabServer),
       (icon: CupertinoIcons.paintbrush, text: l10n.tabDisplay),
+      (icon: CupertinoIcons.car_detailed, text: l10n.tabAndroidAuto),
       (icon: CupertinoIcons.heart_fill, text: l10n.tabSupport),
       (icon: CupertinoIcons.info, text: l10n.tabAbout),
     ];
-    
+
     final tabViews = const [
       SettingsPlaybackTab(),
       SettingsStorageTab(),
       SettingsServerTab(),
       SettingsDisplayTab(),
+      SettingsAndroidAutoTab(),
       SettingsSupportTab(),
       SettingsAboutTab(),
     ];
 
     if (_isDesktop) {
       return Scaffold(
-        backgroundColor: _isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+        backgroundColor:
+            _isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
         appBar: AppBar(
           title: Text(l10n.settingsTitle),
           centerTitle: false,
-          backgroundColor: _isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
+          backgroundColor:
+              _isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
           surfaceTintColor: Colors.transparent,
           elevation: 0,
+          actions: [
+            IconButton(
+              icon: const Icon(CupertinoIcons.arrow_2_circlepath),
+              tooltip: l10n.checkForUpdates,
+              onPressed: () => UpdateDialog.checkAndShow(context, manual: true),
+            ),
+          ],
         ),
         body: Row(
           children: [
@@ -88,7 +101,8 @@ class _SettingsScreenState extends State<SettingsScreen>
               decoration: BoxDecoration(
                 border: Border(
                   right: BorderSide(
-                    color: Theme.of(context).dividerColor.withValues(alpha: 0.1),
+                    color:
+                        Theme.of(context).dividerColor.withValues(alpha: 0.1),
                   ),
                 ),
               ),
@@ -100,17 +114,25 @@ class _SettingsScreenState extends State<SettingsScreen>
                   return ListTile(
                     leading: Icon(
                       tabs[index].icon,
-                      color: isSelected ? Theme.of(context).colorScheme.primary : (_isDark ? Colors.white70 : Colors.black87),
+                      color: isSelected
+                          ? Theme.of(context).colorScheme.primary
+                          : (_isDark ? Colors.white70 : Colors.black87),
                     ),
                     title: Text(
                       tabs[index].text,
                       style: TextStyle(
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? Theme.of(context).colorScheme.primary : (_isDark ? Colors.white : Colors.black),
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        color: isSelected
+                            ? Theme.of(context).colorScheme.primary
+                            : (_isDark ? Colors.white : Colors.black),
                       ),
                     ),
                     selected: isSelected,
-                    selectedTileColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+                    selectedTileColor: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.1),
                     onTap: () {
                       setState(() => _selectedIndex = index);
                       _tabController.animateTo(index);
@@ -123,7 +145,12 @@ class _SettingsScreenState extends State<SettingsScreen>
               child: TabBarView(
                 controller: _tabController,
                 physics: const NeverScrollableScrollPhysics(),
-                children: tabViews.map((v) => Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 800), child: v))).toList(),
+                children: tabViews
+                    .map((v) => Center(
+                        child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 800),
+                            child: v)))
+                    .toList(),
               ),
             ),
           ],
@@ -132,17 +159,22 @@ class _SettingsScreenState extends State<SettingsScreen>
     }
 
     return Scaffold(
-      backgroundColor: _isDark
-          ? AppTheme.darkBackground
-          : AppTheme.lightBackground,
+      backgroundColor:
+          _isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       appBar: AppBar(
         title: Text(l10n.settingsTitle),
         centerTitle: false,
-        backgroundColor: _isDark
-            ? AppTheme.darkBackground
-            : AppTheme.lightBackground,
+        backgroundColor:
+            _isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(CupertinoIcons.arrow_2_circlepath),
+            tooltip: l10n.checkForUpdates,
+            onPressed: () => UpdateDialog.checkAndShow(context, manual: true),
+          ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
@@ -160,7 +192,9 @@ class _SettingsScreenState extends State<SettingsScreen>
             fontSize: 14,
             fontWeight: FontWeight.w400,
           ),
-          tabs: tabs.map((t) => Tab(icon: Icon(t.icon, size: 20), text: t.text)).toList(),
+          tabs: tabs
+              .map((t) => Tab(icon: Icon(t.icon, size: 20), text: t.text))
+              .toList(),
         ),
       ),
       body: TabBarView(

@@ -3,7 +3,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:provider/provider.dart';
 import 'package:musly/providers/library_provider.dart';
 import 'package:musly/services/offline_service.dart';
-import 'package:musly/theme/app_theme.dart';
 import 'package:musly/widgets/widgets.dart';
 import 'package:musly/l10n/app_localizations.dart';
 
@@ -49,7 +48,10 @@ class DownloadPlaylistStatusScreen extends StatelessWidget {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                    color: AppTheme.brandRed.withValues(alpha: 0.15),
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: playlist.coverArt != null
@@ -58,9 +60,9 @@ class DownloadPlaylistStatusScreen extends StatelessWidget {
                           size: 48,
                           borderRadius: 8,
                         )
-                      : const Icon(
+                      : Icon(
                           CupertinoIcons.music_note_list,
-                          color: AppTheme.brandRed,
+                          color: Theme.of(context).colorScheme.primary,
                           size: 24,
                         ),
                 ),
@@ -81,7 +83,10 @@ class DownloadPlaylistStatusScreen extends StatelessWidget {
                                   ? Colors.green
                                   : downloaded > 0
                                       ? Colors.orange
-                                      : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+                                      : Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withValues(alpha: 0.5),
                               fontWeight: allDownloaded
                                   ? FontWeight.w600
                                   : FontWeight.normal,

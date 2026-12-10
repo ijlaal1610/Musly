@@ -7,8 +7,9 @@ import 'dart:io';
 import 'dart:async';
 import 'package:window_manager/window_manager.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
-import 'package:safe_device/safe_device.dart';
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'l10n/app_localizations.dart';
 import 'models/server_config.dart';
@@ -18,20 +19,18 @@ import 'services/transcoding_service.dart';
 import 'services/local_music_service.dart';
 import 'services/analytics_service.dart';
 import 'services/favorite_playlists_service.dart';
-// import 'services/musly_connect_service.dart';
-// import 'services/beatsync_service.dart';
+import 'services/tizen_just_audio_backend.dart';
 import 'services/tv_detection_service.dart';
-// import 'models/connect_device.dart';
+
 import 'package:musly/widgets/dialogs/privacy_policy_dialog.dart';
 import 'package:musly/widgets/dialogs/milestone_celebration_dialog.dart';
+import 'package:musly/widgets/dialogs/update_dialog.dart';
 import 'widgets/navigation/tv_remote_scope.dart';
 import 'providers/providers.dart';
 import 'screens/screens.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'theme/theme.dart';
 import 'utils/image_cache.dart';
-
-// Global instance for analytics (to be shown after auth)
 
 class AppScrollBehavior extends MaterialScrollBehavior {
   @override
@@ -42,10 +41,8 @@ class AppScrollBehavior extends MaterialScrollBehavior {
       };
 }
 
-/// Shows the privacy policy dialog on first launch
 Future<void> _showPrivacyPolicyIfNeeded() async {
   if (await PrivacyPolicyDialog.shouldShow()) {
-    // Small delay to ensure UI is fully loaded
     await Future.delayed(const Duration(milliseconds: 300));
     if (navigatorKey.currentContext != null) {
       final result = await showDialog<bool>(
@@ -54,7 +51,6 @@ Future<void> _showPrivacyPolicyIfNeeded() async {
         barrierDismissible: false,
       );
 
-      // If user declined, exit the application
       if (result == false) {
         exit(0);
       } else {
@@ -66,94 +62,8 @@ Future<void> _showPrivacyPolicyIfNeeded() async {
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-/// Checks if the app is running on an emulator/simulator
-Future<bool> _isRunningOnEmulator() async {
-  if (kDebugMode) return false;
-  if (kIsWeb) return false;
-  if (!Platform.isAndroid && !Platform.isIOS) return false;
-
-  return !(await SafeDevice.isRealDevice);
-}
-
-/// Widget shown when app is running on emulator
-class _EmulatorWarningScreen extends StatelessWidget {
-  const _EmulatorWarningScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Builder(
-        builder: (context) {
-          final l10n = AppLocalizations.of(context)!;
-          return Scaffold(
-            backgroundColor: Colors.black,
-            body: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.block_rounded,
-                      size: 80,
-                      color: Colors.red,
-                    ),
-                    const SizedBox(height: 32),
-                    Text(
-                      l10n.emulatorDetected,
-                      style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      l10n.emulatorNotAllowed,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        color: Colors.grey,
-                        height: 1.5,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 48),
-                    FilledButton.icon(
-                      onPressed: () {
-                        // Exit the app
-                        exit(0);
-                      },
-                      icon: const Icon(Icons.exit_to_app),
-                      label: Text(
-                        AppLocalizations.of(context)?.exitApp ?? 'Exit App',
-                      ),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(200, 50),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  final isEmulator = await _isRunningOnEmulator();
-  if (isEmulator) {
-    runApp(const _EmulatorWarningScreen());
-    return;
-  }
 
   if (!kIsWeb && Platform.isAndroid) {
     try {
@@ -163,27 +73,41 @@ void main() async {
     }
   }
 
-  JustAudioMediaKit.ensureInitialized(linux: true, windows: false);
+  try {
+    final isTizen = Platform.operatingSystem == 'tizen' || 
+                    Platform.operatingSystem == 'webos' || 
+                    Platform.environment.containsKey('TIZEN_API_VERSION');
+    if (isTizen) {
+      JustAudioPlatform.instance = TizenJustAudioPlatform();
+    } else {
+      JustAudioMediaKit.ensureInitialized(linux: true, windows: false);
+    }
+  } catch (e) {
+    debugPrint('MediaKit init failed: $e');
+  }
 
   final storageService = StorageService();
 
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-    await windowManager.ensureInitialized();
-    final hideTitlebar = await storageService.getHideWindowTitlebar();
-    const windowOptions = WindowOptions(
-      size: Size(1100, 750),
-      minimumSize: Size(800, 560),
-      center: true,
-      titleBarStyle: TitleBarStyle.normal,
-    );
-    await windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.setMinimumSize(const Size(800, 560));
-      if (hideTitlebar) {
-        await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
-      }
-      await windowManager.show();
-      await windowManager.focus();
-    });
+    try {
+      await windowManager.ensureInitialized();
+      final hideTitlebar = await storageService.getHideWindowTitlebar();
+      const windowOptions = WindowOptions(
+        size: Size(1100, 750),
+        minimumSize: Size(800, 560),
+        center: true,
+        titleBarStyle: TitleBarStyle.normal,
+      );
+      await windowManager.waitUntilReadyToShow(windowOptions, () async {
+        await windowManager.show();
+        await windowManager.focus();
+        if (hideTitlebar) {
+          await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
+        }
+      });
+    } catch (e) {
+      debugPrint('windowManager init failed: $e');
+    }
   }
 
   ImageCacheConfig.configure();
@@ -228,8 +152,6 @@ void main() async {
     debugPrint('Failed to initialize jukebox service: $e');
   });
 
-
-  // Initialize favorite playlists service
   FavoritePlaylistsService().initialize().catchError((e) {
     debugPrint('Failed to initialize favorite playlists service: $e');
   });
@@ -238,13 +160,10 @@ void main() async {
     debugPrint('Failed to initialize playlist cover service: $e');
   });
 
-  // Initialize analytics service (privacy-first, anonymous)
   final analyticsService = AnalyticsService();
   analyticsService.initialize().catchError((e) {
     debugPrint('Failed to initialize analytics: $e');
   });
-
-  // Analytics service is initialized and used via AnalyticsNavigatorObserver
 
   try {
     await PlayerUiSettingsService().initialize();
@@ -252,18 +171,10 @@ void main() async {
     debugPrint('Failed to initialize player UI settings: $e');
   }
 
-  // Initialise the audio service BEFORE runApp so the background audio engine
-  // is ready and fully decoupled from the Flutter widget lifecycle on iOS.
   final audioHandler = await initAudioService();
 
-  // Create TranscodingService instance to share across providers
   final transcodingService = TranscodingService();
 
-  // Create these providers eagerly (not lazily via `create:`) so their
-  // Android Auto callbacks are registered on the audio handler as soon as the
-  // engine starts. This matters for the headless cold start: when Android
-  // Auto launches the app with no UI, no widget ever reads the providers, so
-  // lazy construction would leave the browse tree and search unwired.
   final authProvider = AuthProvider(subsonicService, storageService);
   final playerProvider = PlayerProvider(
     subsonicService,
@@ -274,63 +185,20 @@ void main() async {
     jukeboxService,
     transcodingService,
   );
+  playerProvider.setServerConfigLoaded(authProvider.savedConfigLoaded);
   final libraryProvider = LibraryProvider(subsonicService, audioHandler);
   playerProvider.setLibraryProvider(libraryProvider);
 
-  // final muslyConnectService = MuslyConnectService();
-  // final beatSyncService = BeatSyncService();
+  final offlineServiceForAuto = OfflineService();
+  final androidAutoService = AndroidAutoService(
+    subsonicService: subsonicService,
+    offlineService: offlineServiceForAuto,
+  );
+  androidAutoService.setPlayerDelegate(playerProvider);
+  androidAutoService.setLibraryDelegate(libraryProvider);
+  androidAutoService.setAuthProvider(authProvider);
+  audioHandler.setAutoService(androidAutoService);
 
-  /*
-  // Wire Musly Connect remote execution callbacks
-  muslyConnectService.onRemotePlay = () => playerProvider.play();
-  muslyConnectService.onRemotePause = () => playerProvider.pause();
-  muslyConnectService.onRemoteTogglePlayPause = () => playerProvider.togglePlayPause();
-  muslyConnectService.onRemoteNext = () => playerProvider.skipNext();
-  muslyConnectService.onRemotePrevious = () => playerProvider.skipPrevious();
-  muslyConnectService.onRemoteSeek = (sec) => playerProvider.seek(Duration(seconds: sec));
-  muslyConnectService.onRemoteVolume = (vol) => playerProvider.setVolume(vol);
-  muslyConnectService.onRemoteToggleShuffle = (val) => playerProvider.toggleShuffle(forceValue: val);
-  muslyConnectService.onRemoteSetRepeatMode = (idx) => playerProvider.setRepeatModeIndex(idx);
-  muslyConnectService.onRemoteTransferQueue = (queue, index, posSec) async {
-    if (queue.isNotEmpty) {
-      final safeIndex = index.clamp(0, queue.length - 1);
-      final initialPosition = posSec > 0 ? Duration(seconds: posSec) : null;
-      await playerProvider.playSong(
-        queue[safeIndex],
-        playlist: queue,
-        startIndex: safeIndex,
-        initialPosition: initialPosition,
-      );
-    }
-  };
-
-  muslyConnectService.onRemoteRequestState = () {
-    muslyConnectService.broadcastLocalState(
-      currentSong: playerProvider.currentSong,
-      isPlaying: playerProvider.isPlaying,
-      positionSeconds: playerProvider.position.inSeconds,
-      durationSeconds: playerProvider.duration.inSeconds,
-      volume: playerProvider.volume,
-      shuffleEnabled: playerProvider.shuffleEnabled,
-      repeatModeIndex: playerProvider.repeatMode.index,
-      currentIndex: playerProvider.currentIndex,
-    );
-  };
-  */
-
-  /*
-  // Wire BeatSync [BETA] scheduled playback callbacks (Temporarily disabled)
-  beatSyncService.onScheduledPlay = (song, startPosMs) {
-    playerProvider.playSong(song);
-    if (startPosMs > 0) {
-      playerProvider.seek(Duration(milliseconds: startPosMs));
-    }
-  };
-  beatSyncService.onScheduledPause = () => playerProvider.pause();
-  beatSyncService.onScheduledSeek = (seekMs) => playerProvider.seek(Duration(milliseconds: seekMs));
-  */
-
-  // Wire 50-Songs Milestone Celebration
   playerProvider.onMilestone50Triggered = () {
     final ctx = navigatorKey.currentContext;
     if (ctx != null) {
@@ -341,29 +209,8 @@ void main() async {
     }
   };
 
-  // Initialize TV detection
   final tvDetectionService = TvDetectionService();
   await tvDetectionService.initialize();
-
-  /*
-  // Initialize Musly Connect LAN discovery
-  final deviceName = Platform.isWindows
-      ? 'Windows PC'
-      : (Platform.isMacOS
-          ? 'Mac'
-          : (Platform.isLinux
-              ? 'Linux PC'
-              : (Platform.isIOS ? 'iPhone' : 'Android Device')));
-  muslyConnectService.initialize(
-    deviceName: deviceName,
-    mode: subsonicService.isYoutube
-        ? ConnectMode.webStream
-        : (subsonicService.isJellyfin ? ConnectMode.jellyfin : ConnectMode.subsonic),
-    serverHash: subsonicService.activeBaseUrl,
-  ).catchError((e) {
-    debugPrint('MuslyConnect initialization error: $e');
-  });
-  */
 
   final Widget appWithProviders = MultiProvider(
     providers: [
@@ -382,9 +229,8 @@ void main() async {
       ChangeNotifierProvider<ThemeService>.value(value: themeService),
       ChangeNotifierProvider<UpnpService>.value(value: upnpService),
       ChangeNotifierProvider<JukeboxService>.value(value: jukeboxService),
-      // ChangeNotifierProvider<MuslyConnectService>.value(value: muslyConnectService),
-      // ChangeNotifierProvider<BeatSyncService>.value(value: beatSyncService),
-      ChangeNotifierProvider<TvDetectionService>.value(value: tvDetectionService),
+      ChangeNotifierProvider<TvDetectionService>.value(
+          value: tvDetectionService),
       ChangeNotifierProvider<PlayerProvider>.value(value: playerProvider),
       ChangeNotifierProvider<LibraryProvider>.value(value: libraryProvider),
     ],
@@ -401,29 +247,39 @@ class MuslyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final localeService = Provider.of<LocaleService>(context);
     final themeService = Provider.of<ThemeService>(context);
+    final isTv = Provider.of<TvDetectionService>(context).isTvMode;
 
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
-        final accent = themeService.accentColor.color;
-
         final ThemeData light;
         final ThemeData dark;
 
-        if (lightDynamic != null && darkDynamic != null) {
-          // Override dynamic color scheme with user-selected accent color
-          final harmonisedLight = lightDynamic.harmonized().copyWith(
-                primary: accent,
-                secondary: accent.withAlpha(200),
-              );
-          final harmonisedDark = darkDynamic.harmonized().copyWith(
-                primary: accent,
-                secondary: accent.withAlpha(200),
-              );
-          light = AppTheme.lightThemeFromScheme(harmonisedLight);
-          dark = AppTheme.darkThemeFromScheme(harmonisedDark);
+        if (themeService.accentColor.isDynamic) {
+          if (lightDynamic != null && darkDynamic != null) {
+            light = AppTheme.lightThemeFromScheme(lightDynamic.harmonized());
+            dark = AppTheme.darkThemeFromScheme(darkDynamic.harmonized());
+          } else {
+            final fallbackAccent = themeService.accentColor.color;
+            light = AppTheme.lightThemeWith(fallbackAccent);
+            dark = AppTheme.darkThemeWith(fallbackAccent);
+          }
         } else {
-          light = AppTheme.lightThemeWith(accent);
-          dark = AppTheme.darkThemeWith(accent);
+          final accent = themeService.accentColor.color;
+          if (lightDynamic != null && darkDynamic != null) {
+            final harmonisedLight = lightDynamic.harmonized().copyWith(
+                  primary: accent,
+                  secondary: accent.withAlpha(200),
+                );
+            final harmonisedDark = darkDynamic.harmonized().copyWith(
+                  primary: accent,
+                  secondary: accent.withAlpha(200),
+                );
+            light = AppTheme.lightThemeFromScheme(harmonisedLight);
+            dark = AppTheme.darkThemeFromScheme(harmonisedDark);
+          } else {
+            light = AppTheme.lightThemeWith(accent);
+            dark = AppTheme.darkThemeWith(accent);
+          }
         }
 
         return MaterialApp(
@@ -431,13 +287,14 @@ class MuslyApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: light,
           darkTheme: dark,
-          themeMode: themeService.themeMode,
+          themeMode: isTv ? ThemeMode.dark : themeService.themeMode,
           scrollBehavior: AppScrollBehavior(),
           navigatorKey: navigatorKey,
           locale: localeService.currentLocale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) => TvRemoteScope(child: child ?? const SizedBox.shrink()),
+          builder: (context, child) =>
+              TvRemoteScope(child: child ?? const SizedBox.shrink()),
           home: const AuthWrapper(),
           navigatorObservers: [AnalyticsNavigatorObserver()],
         );
@@ -462,6 +319,37 @@ class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkOnboarding();
+    _checkUpdateOnStartup();
+    _requestNotificationPermissionOnAndroid();
+  }
+
+  Future<void> _requestNotificationPermissionOnAndroid() async {
+    if (kIsWeb ||
+        !Platform.isAndroid ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    try {
+      final status = await Permission.notification.status;
+      if (status.isDenied) {
+        await Permission.notification.request();
+      }
+    } catch (e) {
+      debugPrint('Failed to request notification permission: $e');
+    }
+  }
+
+  void _checkUpdateOnStartup() {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (!mounted) return;
+        final ctx = navigatorKey.currentContext ?? context;
+        if (ctx.mounted) {
+          UpdateDialog.checkAndShow(ctx);
+        }
+      });
+    });
   }
 
   @override
@@ -474,7 +362,8 @@ class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       try {
-        Provider.of<PlayerProvider>(context, listen: false).checkPending50Milestone();
+        Provider.of<PlayerProvider>(context, listen: false)
+            .checkPending50Milestone();
       } catch (_) {}
     }
   }
@@ -521,7 +410,6 @@ class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
           body: Center(child: CircularProgressIndicator()),
         );
       case AuthState.authenticated:
-        // Show privacy policy first if needed
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           await _showPrivacyPolicyIfNeeded();
         });
@@ -535,8 +423,6 @@ class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
           onDisconnect: () => authProvider.disconnect(),
         );
       case AuthState.authenticating:
-        // When authenticating interactively from LoginScreen (no active session yet),
-        // keep LoginScreen mounted so its inline loading and detailed error states are preserved.
         if (authProvider.config == null) {
           if (!_checkedOnboarding) {
             return const Scaffold(
@@ -698,49 +584,49 @@ class _ServerUnreachableScreen extends StatelessWidget {
             borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
           ),
           child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 36,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Theme.of(ctx).brightness == Brightness.dark
-                      ? AppTheme.darkDivider
-                      : AppTheme.lightDivider,
-                  borderRadius: BorderRadius.circular(2.5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 8),
+                Container(
+                  width: 36,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx).brightness == Brightness.dark
+                        ? AppTheme.darkDivider
+                        : AppTheme.lightDivider,
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                l10n.switchServer,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+                const SizedBox(height: 16),
+                Text(
+                  l10n.switchServer,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              ...profiles.map((profile) {
-                final label = profile.name?.isNotEmpty == true
-                    ? profile.name!
-                    : '${profile.username}@${Uri.tryParse(profile.serverUrl)?.host ?? profile.serverUrl}';
-                return ListTile(
-                  leading: const Icon(Icons.person_outline),
-                  title: Text(label),
-                  subtitle: Text(profile.serverUrl,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onTap: () async {
-                    Navigator.pop(ctx);
-                    await authProvider.switchProfile(profile);
-                  },
-                );
-              }),
-              const SizedBox(height: 8),
-            ],
+                const SizedBox(height: 16),
+                ...profiles.map((profile) {
+                  final label = profile.name?.isNotEmpty == true
+                      ? profile.name!
+                      : '${profile.username}@${Uri.tryParse(profile.serverUrl)?.host ?? profile.serverUrl}';
+                  return ListTile(
+                    leading: const Icon(Icons.person_outline),
+                    title: Text(label),
+                    subtitle: Text(profile.serverUrl,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await authProvider.switchProfile(profile);
+                    },
+                  );
+                }),
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }

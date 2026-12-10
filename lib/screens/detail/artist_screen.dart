@@ -6,12 +6,14 @@ import 'package:musly/models/models.dart';
 import 'package:musly/providers/providers.dart';
 import 'package:musly/widgets/widgets.dart';
 import 'album_screen.dart';
+import 'package:musly/utils/navigation_helper.dart';
 import 'package:musly/services/offline_service.dart';
 
 class ArtistScreen extends StatefulWidget {
   final String artistId;
+  final String? artistName;
 
-  const ArtistScreen({super.key, required this.artistId});
+  const ArtistScreen({super.key, required this.artistId, this.artistName});
 
   @override
   State<ArtistScreen> createState() => _ArtistScreenState();
@@ -53,20 +55,27 @@ class _ArtistScreenState extends State<ArtistScreen> {
             .where((s) => s.artistId == widget.artistId)
             .toList();
       } else {
-        // fix #186: fetch artist and info independently so a failure in one
-        // doesn't prevent the other data from loading (e.g. Emby returns
-        // 404 for getArtist but still serves albums and top songs).
-        try {
-          artist = await subsonicService.getArtist(widget.artistId);
-        } catch (e) {
+        final artistFuture = subsonicService.getArtist(widget.artistId).catchError((e) {
           debugPrint('[ArtistScreen] getArtist failed: $e – trying fallbacks');
-        }
+          throw e;
+        }).then<Artist?>((val) => val).catchError((_) => null);
 
-        try {
-          _artistInfo = await subsonicService.getArtistInfo(widget.artistId);
-        } catch (_) {}
+        final infoFuture = subsonicService.getArtistInfo(widget.artistId).catchError((_) => null);
+        final topSongsFuture = subsonicService.getArtistTopSongs(widget.artistId).catchError((_) => <Song>[]);
+        final albumsFuture = subsonicService.getArtistAlbums(widget.artistId).catchError((_) => <Album>[]);
 
-        // Fallback 1: look up from cached library artists
+        final results = await Future.wait([
+          artistFuture,
+          infoFuture,
+          topSongsFuture,
+          albumsFuture,
+        ]);
+
+        artist = results[0] as Artist?;
+        _artistInfo = results[1] as ArtistInfo?;
+        topSongs = results[2] as List<Song>? ?? [];
+        albums = results[3] as List<Album>? ?? [];
+
         if (artist == null) {
           final cached = libraryProvider.artists.where(
             (a) => a.id == widget.artistId,
@@ -74,7 +83,6 @@ class _ArtistScreenState extends State<ArtistScreen> {
           if (cached.isNotEmpty) artist = cached.first;
         }
 
-        // Fallback 2: build a minimal Artist from cached songs
         if (artist == null) {
           final songMatch = libraryProvider.cachedAllSongs.where(
             (s) => s.artistId == widget.artistId,
@@ -87,35 +95,34 @@ class _ArtistScreenState extends State<ArtistScreen> {
           }
         }
 
-        try {
-          topSongs = await subsonicService.getArtistTopSongs(widget.artistId);
-        } catch (_) {}
-        try {
-          albums = await subsonicService.getArtistAlbums(widget.artistId);
-        } catch (_) {}
-
         if (albums.isNotEmpty) {
-          // Fallback 3: if artist still null, derive name from albums
           artist ??= Artist(
             id: widget.artistId,
             name: albums.first.artist ?? 'Unknown Artist',
           );
-          final topSongIds = topSongs.map((s) => s.id).toSet();
-          final seenIds = {...topSongIds};
-          const chunkSize = 5;
-          final allAlbumSongs = <Song>[];
-          for (var i = 0; i < albums.length; i += chunkSize) {
-            final chunk =
-                albums.sublist(i, (i + chunkSize).clamp(0, albums.length));
-            try {
-              final results = await Future.wait(
-                  chunk.map((a) => subsonicService.getAlbumSongs(a.id)));
-              allAlbumSongs.addAll(results
-                  .expand((songs) => songs)
-                  .where((s) => seenIds.add(s.id)));
-            } catch (_) {}
-          }
-          topSongs = [...topSongs, ...allAlbumSongs];
+        }
+
+        if (artist == null && topSongs.isNotEmpty) {
+          artist = Artist(
+            id: widget.artistId,
+            name: widget.artistName ?? topSongs.first.artist ?? widget.artistId,
+            coverArt: topSongs.first.coverArt,
+            artistImageUrl: topSongs.first.coverArt,
+          );
+        }
+
+        if (artist == null && widget.artistName != null) {
+          artist = Artist(
+            id: widget.artistId,
+            name: widget.artistName!,
+          );
+        }
+
+        if (artist == null && widget.artistId.isNotEmpty) {
+          artist = Artist(
+            id: widget.artistId,
+            name: widget.artistName ?? widget.artistId,
+          );
         }
       }
 
@@ -192,7 +199,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
     if (_albums.isEmpty) return;
 
     final offlineService = OfflineService();
-    final libraryProvider = Provider.of<LibraryProvider>(context, listen: false);
+    final libraryProvider =
+        Provider.of<LibraryProvider>(context, listen: false);
     final subsonicService = libraryProvider.subsonicService;
 
     await offlineService.initialize();
@@ -209,7 +217,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
           : await subsonicService.getAlbumSongs(album.id);
 
       if (albumSongs.isNotEmpty) {
-        offlineService.queuePlaylistDownload(album.id, albumSongs, subsonicService);
+        offlineService.queuePlaylistDownload(
+            album.id, albumSongs, subsonicService);
         queuedSongs += albumSongs.length;
       }
     }
@@ -218,7 +227,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
       final l10n = AppLocalizations.of(context)!;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(l10n.queuedSongsFromAlbumsForDownload(queuedSongs, _albums.length)),
+          content: Text(l10n.queuedSongsFromAlbumsForDownload(
+              queuedSongs, _albums.length)),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -275,7 +285,10 @@ class _ArtistScreenState extends State<ArtistScreen> {
                       (_artist!.id.isNotEmpty ? 'ar-${_artist!.id}' : null);
                   if (art == null) {
                     return Container(
-                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.15),
                       child: Center(
                         child: Icon(
                           CupertinoIcons.mic_fill,
@@ -308,7 +321,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
               IconButton(
                 icon: const Icon(CupertinoIcons.cloud_download),
                 tooltip: AppLocalizations.of(context)!.downloadAllAlbums,
-                onPressed: _albums.isEmpty ? null : () => _downloadArtistAlbums(),
+                onPressed:
+                    _albums.isEmpty ? null : () => _downloadArtistAlbums(),
               ),
               IconButton(
                 icon: const Icon(Icons.queue_music_rounded),
@@ -373,7 +387,6 @@ class _ArtistScreenState extends State<ArtistScreen> {
                   ],
                   Builder(
                     builder: (context) {
-                      // Categorize albums by song count
                       final albums = _albums
                           .where((a) => (a.songCount ?? 0) >= 7)
                           .toList();
@@ -410,11 +423,9 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                 return AlbumCard(
                                   album: album,
                                   size: double.infinity,
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          AlbumScreen(albumId: album.id),
-                                    ),
+                                  onTap: () => NavigationHelper.push(
+                                    context,
+                                    AlbumScreen(albumId: album.id),
                                   ),
                                 );
                               },
@@ -443,11 +454,9 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                 return AlbumCard(
                                   album: album,
                                   size: double.infinity,
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          AlbumScreen(albumId: album.id),
-                                    ),
+                                  onTap: () => NavigationHelper.push(
+                                    context,
+                                    AlbumScreen(albumId: album.id),
                                   ),
                                 );
                               },
@@ -476,11 +485,9 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                 return AlbumCard(
                                   album: album,
                                   size: double.infinity,
-                                  onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          AlbumScreen(albumId: album.id),
-                                    ),
+                                  onTap: () => NavigationHelper.push(
+                                    context,
+                                    AlbumScreen(albumId: album.id),
                                   ),
                                 );
                               },

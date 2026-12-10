@@ -6,6 +6,7 @@ import '../../l10n/app_localizations.dart';
 import '../../models/artist_ref.dart';
 import '../../models/song.dart';
 import '../../utils/navigation_helper.dart';
+import '../../utils/screen_helper.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../services/jukebox_service.dart';
@@ -17,22 +18,233 @@ import '../common/album_artwork.dart';
 import '../common/multi_artist_widget.dart';
 import '../../screens/detail/album_screen.dart';
 import '../../screens/detail/artist_screen.dart';
+import '../discovery/discovery_sheet.dart';
+import '../../services/lidarr_service.dart';
 
 class SongOptionsModal extends StatefulWidget {
-  /// Shows the song options bottom sheet modal.
-  static Future<void> show(BuildContext context, Song song) {
+  static Future<void> show(
+    BuildContext context,
+    Song song, {
+    VoidCallback? onRemoveFromPlaylist,
+  }) {
     HapticFeedback.mediumImpact();
     return showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => SongOptionsModal(song: song),
+      builder: (context) => SongOptionsModal(
+        song: song,
+        onRemoveFromPlaylist: onRemoveFromPlaylist,
+      ),
+    );
+  }
+
+  static Future<void> showPlaylistPicker(BuildContext context, Song song) {
+    HapticFeedback.selectionClick();
+    final libraryProvider = Provider.of<LibraryProvider>(
+      context,
+      listen: false,
+    );
+    if (libraryProvider.playlists.isEmpty) {
+      libraryProvider.loadPlaylists().catchError((_) {});
+    }
+
+    return showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) => Container(
+        decoration: BoxDecoration(
+          color: Theme.of(sheetContext).scaffoldBackgroundColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(sheetContext).size.height * 0.7,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Row(
+                children: [
+                  Text(
+                    AppLocalizations.of(sheetContext)!.addToPlaylist,
+                    style: Theme.of(sheetContext).textTheme.titleLarge,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Flexible(
+              child: Consumer<LibraryProvider>(
+                builder: (context, libProvider, _) {
+                  if (libProvider.playlists.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(AppLocalizations.of(context)!.noPlaylists),
+                    );
+                  }
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: libProvider.playlists.length,
+                    itemBuilder: (context, index) {
+                      final playlist = libProvider.playlists[index];
+                      return ListTile(
+                        leading: const Icon(Icons.queue_music_rounded),
+                        title: Text(playlist.name),
+                        subtitle: Text(AppLocalizations.of(context)!
+                            .songsCount(playlist.songCount ?? 0)),
+                        onTap: () async {
+                          Navigator.pop(context);
+
+                          final subsonicService = Provider.of<SubsonicService>(
+                            context,
+                            listen: false,
+                          );
+                          final l10n = AppLocalizations.of(context)!;
+                          final messenger = ScaffoldMessenger.of(context);
+
+                          bool isDuplicate = false;
+                          try {
+                            final fullPlaylist =
+                                await subsonicService.getPlaylist(playlist.id);
+                            final existingSongs =
+                                fullPlaylist.songs ?? playlist.songs ?? [];
+                            isDuplicate = existingSongs.any(
+                              (s) =>
+                                  s.id == song.id ||
+                                  (s.title.trim().toLowerCase() ==
+                                          song.title.trim().toLowerCase() &&
+                                      (s.artist ?? '').trim().toLowerCase() ==
+                                          (song.artist ?? '')
+                                              .trim()
+                                              .toLowerCase()),
+                            );
+                          } catch (_) {
+                            if (playlist.songs != null) {
+                              isDuplicate =
+                                  playlist.songs!.any((s) => s.id == song.id);
+                            }
+                          }
+
+                          if (isDuplicate) {
+                            if (!context.mounted) return;
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: Text(l10n.alreadyInPlaylist),
+                                content: Text(
+                                  l10n.alreadyInPlaylistConfirm(
+                                      song.title, playlist.name),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: Text(l10n.cancel),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: Text(l10n.addAnyway),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true) return;
+                          }
+
+                          try {
+                            debugPrint(
+                              'Attempting to add song ${song.id} (${song.title}) to playlist ${playlist.id} (${playlist.name})',
+                            );
+
+                            await subsonicService.updatePlaylist(
+                              playlistId: playlist.id,
+                              songIdsToAdd: [song.id],
+                            );
+
+                            debugPrint(
+                                'Successfully added song to playlist via API');
+
+                            await libProvider.loadPlaylists();
+
+                            debugPrint('Playlists refreshed');
+
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.check_circle,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Added "${song.title}" to ${playlist.name}',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                duration: const Duration(seconds: 2),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          } catch (e) {
+                            debugPrint('Error adding song to playlist: $e');
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Row(
+                                  children: [
+                                    const Icon(
+                                        Icons.error, color: Colors.white),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child:
+                                          Text(l10n.errorAddingToPlaylist(e)),
+                                    ),
+                                  ],
+                                ),
+                                duration: const Duration(seconds: 3),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+      ),
     );
   }
 
   final Song song;
+  final VoidCallback? onRemoveFromPlaylist;
 
-  const SongOptionsModal({super.key, required this.song});
+  const SongOptionsModal({
+    super.key,
+    required this.song,
+    this.onRemoveFromPlaylist,
+  });
 
   @override
   State<SongOptionsModal> createState() => _SongOptionsModalState();
@@ -60,16 +272,21 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isApple = ScreenHelper.isApple(context);
+    final l10n = AppLocalizations.of(context);
     final playerProvider = Provider.of<PlayerProvider>(context, listen: false);
+    final isInQueue = playerProvider.queue.any((s) => s.id == widget.song.id);
 
     return Container(
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      child: Material(
+        color: Colors.transparent,
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 8),
             Container(
@@ -150,6 +367,34 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
                         Navigator.pop(context);
                       },
                     ),
+                    if (isInQueue)
+                      _OptionTile(
+                        icon: isApple
+                            ? CupertinoIcons.minus_circle
+                            : Icons.remove_circle_outline_rounded,
+                        title: l10n?.removeFromQueue ?? 'Remove from queue',
+                        iconColor: const Color(0xFFFF453A),
+                        onTap: () {
+                          final idx = playerProvider.queue
+                              .indexWhere((s) => s.id == widget.song.id);
+                          if (idx != -1) {
+                            playerProvider.removeFromQueue(idx);
+                          }
+                          Navigator.pop(context);
+                        },
+                      ),
+                    if (widget.onRemoveFromPlaylist != null)
+                      _OptionTile(
+                        icon: isApple
+                            ? CupertinoIcons.trash
+                            : Icons.playlist_remove_rounded,
+                        title: l10n?.removeFromPlaylist ?? 'Remove from Playlist',
+                        iconColor: const Color(0xFFFF453A),
+                        onTap: () {
+                          Navigator.pop(context);
+                          widget.onRemoveFromPlaylist!();
+                        },
+                      ),
                     Builder(
                       builder: (context) {
                         final jukebox = Provider.of<JukeboxService>(
@@ -200,7 +445,8 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
                       title: AppLocalizations.of(context)!.addToPlaylist,
                       onTap: () {
                         Navigator.pop(context);
-                        _showPlaylistPicker(context, widget.song);
+                        SongOptionsModal.showPlaylistPicker(
+                            context, widget.song);
                       },
                     ),
                     _OptionTile(
@@ -209,12 +455,9 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
                       onTap: () {
                         Navigator.pop(context);
                         if (widget.song.albumId != null) {
-                          Navigator.push(
+                          NavigationHelper.push(
                             context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  AlbumScreen(albumId: widget.song.albumId!),
-                            ),
+                            AlbumScreen(albumId: widget.song.albumId!),
                           );
                         }
                       },
@@ -230,6 +473,37 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
                     ),
                     _buildRatingTile(context),
                     _buildDownloadTile(context),
+                    _OptionTile(
+                      icon: Icons.auto_awesome_rounded,
+                      title: l10n?.discoverSimilar ?? 'Music Discovery',
+                      subtitle: l10n?.discoverSimilarSubtitle,
+                      iconColor: const Color(0xFF5856D6),
+                      onTap: () {
+                        Navigator.pop(context);
+                        DiscoverySheet.show(
+                          context,
+                          artistName: widget.song.artist ?? '',
+                          songTitle: widget.song.title,
+                        );
+                      },
+                    ),
+                    if (LidarrService().isEnabled)
+                      _OptionTile(
+                        icon: Icons.cloud_download_rounded,
+                        title: l10n?.sendToLidarr ?? 'Search on Lidarr',
+                        subtitle: widget.song.album != null
+                            ? '${widget.song.album} • ${widget.song.artist ?? ""}'
+                            : (widget.song.artist ?? ''),
+                        iconColor: const Color(0xFF00C853),
+                        onTap: () {
+                          Navigator.pop(context);
+                          DiscoverySheet.show(
+                            context,
+                            artistName: widget.song.artist ?? '',
+                            songTitle: widget.song.album ?? widget.song.title,
+                          );
+                        },
+                      ),
                     const SizedBox(height: 16),
                   ],
                 ),
@@ -237,6 +511,7 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -333,6 +608,7 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
     });
 
     try {
+      Provider.of<LibraryProvider>(context, listen: false).cacheSongLocally(widget.song);
       final success = await _offlineService.downloadSong(
         widget.song,
         subsonicService,
@@ -494,6 +770,10 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
       context,
       listen: false,
     );
+    final libraryProvider = Provider.of<LibraryProvider>(
+      context,
+      listen: false,
+    );
     final l10n = AppLocalizations.of(context)!;
     final messenger = ScaffoldMessenger.of(context);
 
@@ -513,6 +793,13 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
         }
       } else {
         await subsonicService.star(id: widget.song.id);
+        try {
+          await OfflineService().autoDownloadIfEnabled(
+              widget.song, subsonicService, libraryProvider);
+        } catch (e) {
+          await OfflineService()
+              .autoDownloadIfEnabled(widget.song, subsonicService, null);
+        }
         setState(() {
           _isStarred = true;
         });
@@ -570,7 +857,12 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
     final artistId = widget.song.artistId;
     if (artistId != null && artistId.isNotEmpty) {
       nav.push(
-        MaterialPageRoute(builder: (_) => ArtistScreen(artistId: artistId)),
+        MaterialPageRoute(
+          builder: (_) => ArtistScreen(
+            artistId: artistId,
+            artistName: widget.song.artist,
+          ),
+        ),
       );
     }
   }
@@ -578,204 +870,49 @@ class _SongOptionsModalState extends State<SongOptionsModal> {
   void _pushArtist(NavigatorState nav, ArtistRef artist) {
     if (artist.id.isNotEmpty) {
       nav.push(
-        MaterialPageRoute(builder: (_) => ArtistScreen(artistId: artist.id)),
+        MaterialPageRoute(
+          builder: (_) => ArtistScreen(
+            artistId: artist.id,
+            artistName: artist.name,
+          ),
+        ),
       );
     } else if (artist.name.isNotEmpty) {
       final ctx = NavigationHelper.navigatorKey.currentContext;
       if (ctx != null) {
         final subsonic = Provider.of<SubsonicService>(ctx, listen: false);
-        subsonic.search(artist.name, artistCount: 3, albumCount: 0, songCount: 0).then((res) {
+        subsonic
+            .search(artist.name, artistCount: 3, albumCount: 0, songCount: 0)
+            .then((res) {
           if (res.artists.isNotEmpty) {
             final matched = res.artists.firstWhere(
               (a) => a.name.toLowerCase() == artist.name.toLowerCase(),
               orElse: () => res.artists.first,
             );
-            nav.push(MaterialPageRoute(builder: (_) => ArtistScreen(artistId: matched.id)));
+            nav.push(MaterialPageRoute(
+                builder: (_) => ArtistScreen(
+                      artistId: matched.id,
+                      artistName: matched.name,
+                    )));
           }
         }).catchError((_) {});
       }
     }
   }
 
-  void _showPlaylistPicker(BuildContext context, Song song) {
-    final libraryProvider = Provider.of<LibraryProvider>(
-      context,
-      listen: false,
-    );
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Row(
-                children: [
-                  Text(
-                    AppLocalizations.of(context)!.addToPlaylist,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (libraryProvider.playlists.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(AppLocalizations.of(context)!.noPlaylists),
-              )
-            else
-              ...libraryProvider.playlists.map(
-                (playlist) => ListTile(
-                  leading: const Icon(Icons.queue_music_rounded),
-                  title: Text(playlist.name),
-                  subtitle: Text(AppLocalizations.of(context)!.songsCount(playlist.songCount ?? 0)),
-                  onTap: () async {
-                    Navigator.pop(context);
-
-                    final subsonicService = Provider.of<SubsonicService>(
-                      context,
-                      listen: false,
-                    );
-                    final l10n = AppLocalizations.of(context)!;
-                    final messenger = ScaffoldMessenger.of(context);
-
-                    // Check if song already exists in the playlist
-                    bool isDuplicate = false;
-                    try {
-                      final fullPlaylist =
-                          await subsonicService.getPlaylist(playlist.id);
-                      final existingSongs =
-                          fullPlaylist.songs ?? playlist.songs ?? [];
-                      isDuplicate = existingSongs.any(
-                        (s) =>
-                            s.id == song.id ||
-                            (s.title.trim().toLowerCase() ==
-                                    song.title.trim().toLowerCase() &&
-                                (s.artist ?? '').trim().toLowerCase() ==
-                                    (song.artist ?? '').trim().toLowerCase()),
-                      );
-                    } catch (_) {
-                      if (playlist.songs != null) {
-                        isDuplicate = playlist.songs!.any((s) => s.id == song.id);
-                      }
-                    }
-
-                    if (isDuplicate) {
-                      if (!context.mounted) return;
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: Text(l10n.alreadyInPlaylist),
-                          content: Text(
-                            l10n.alreadyInPlaylistConfirm(song.title, playlist.name),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: Text(l10n.cancel),
-                            ),
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: Text(l10n.addAnyway),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirmed != true) return;
-                    }
-
-                    try {
-                      debugPrint(
-                        'Attempting to add song ${song.id} (${song.title}) to playlist ${playlist.id} (${playlist.name})',
-                      );
-
-                      await subsonicService.updatePlaylist(
-                        playlistId: playlist.id,
-                        songIdsToAdd: [song.id],
-                      );
-
-                      debugPrint('Successfully added song to playlist via API');
-
-                      await libraryProvider.loadPlaylists();
-
-                      debugPrint('Playlists refreshed');
-
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Row(
-                            children: [
-                              const Icon(
-                                Icons.check_circle,
-                                color: Colors.white,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Added "${song.title}" to ${playlist.name}',
-                                ),
-                              ),
-                            ],
-                          ),
-                          duration: const Duration(seconds: 2),
-                          backgroundColor: Colors.green,
-                        ),
-                      );
-                    } catch (e) {
-                      debugPrint('Error adding song to playlist: $e');
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Row(
-                            children: [
-                              const Icon(Icons.error, color: Colors.white),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(l10n.errorAddingToPlaylist(e)),
-                              ),
-                            ],
-                          ),
-                          duration: const Duration(seconds: 3),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                    }
-                  },
-                ),
-              ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _OptionTile extends StatelessWidget {
   final IconData icon;
   final String title;
+  final String? subtitle;
   final VoidCallback onTap;
   final Color? iconColor;
 
   const _OptionTile({
     required this.icon,
     required this.title,
+    this.subtitle,
     required this.onTap,
     this.iconColor,
   });
@@ -788,6 +925,7 @@ class _OptionTile extends StatelessWidget {
         color: iconColor ?? Theme.of(context).colorScheme.primary,
       ),
       title: Text(title),
+      subtitle: subtitle != null ? Text(subtitle!) : null,
       onTap: onTap,
     );
   }
